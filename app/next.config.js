@@ -1,9 +1,18 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  serverExternalPackages: ['ioredis'],
+  experimental: {
+    outputFileTracingIncludes: {
+      '/**': [
+        './node_modules/ioredis/**',
+        './node_modules/@ioredis/**',
+        './node_modules/cluster-key-slot/**',
+        './node_modules/denque/**',
+      ],
+    },
+  },
   env: {
-    REDIS_URL: process.env.REDIS_URL || 'redis://redis:6379',
-    APP_SECRET_KEY: process.env.APP_SECRET_KEY || 'dev-secret',
     NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
   },
 }

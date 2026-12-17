@@ -1,9 +1,8 @@
 import Redis from 'ioredis'
 
-const redis = new Redis(process.env.REDIS_URL || 'redis://localhost:6379', {
-  maxRetriesPerRequest: 3,
+const redis = new Redis(process.env.REDIS_URL || 'redis://redis:6379', {
   retryStrategy: (times) => Math.min(times * 100, 3000),
-  lazyConnect: true,
+  enableOfflineQueue: true,
 })
 
 redis.on('error', (err) => {
