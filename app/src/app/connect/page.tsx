@@ -11,7 +11,7 @@ export default function ConnectPage() {
     async function generateQRs() {
       const QRCode = (await import('qrcode')).default
       const ytUrl = 'https://youtube.com/@nensi1107?sub_confirmation=1'
-      const liUrl = 'https://linkedin.com/in/nensi-ravaliya'
+      const liUrl = 'https://www.linkedin.com/in/nencyravaliya28/'
       setQrYoutube(await QRCode.toDataURL(ytUrl, { width: 200, margin: 2, color: { dark: '#1e1b4b', light: '#ffffff' } }))
       setQrLinkedin(await QRCode.toDataURL(liUrl, { width: 200, margin: 2, color: { dark: '#1e1b4b', light: '#ffffff' } }))
     }
@@ -72,7 +72,7 @@ export default function ConnectPage() {
             <div className="w-40 h-40 bg-white/10 rounded-xl animate-pulse" />
           )}
           <a
-            href="https://linkedin.com/in/nensi-ravaliya"
+            href="https://www.linkedin.com/in/nencyravaliya28/"
             target="_blank"
             rel="noopener noreferrer"
             className="btn-secondary w-full text-center"

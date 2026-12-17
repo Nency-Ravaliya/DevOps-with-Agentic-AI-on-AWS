@@ -62,7 +62,7 @@ spec:
             - name: K8S_NAMESPACE
               value: "devops-demo"
             - name: BEDROCK_MODEL_ID
-              value: "anthropic.claude-sonnet-4-5-20250929-v1:0"
+              value: "global.anthropic.claude-sonnet-4-5-20250929-v1:0"
           resources:
             requests:
               cpu: "100m"
