@@ -5,7 +5,7 @@ metadata:
   namespace: devops-demo
   annotations:
     # EKS Pod Identity — allows Bedrock API calls
-    eks.amazonaws.com/role-arn: ${AGENT_ROLE_ARN}
+    eks.amazonaws.com/role-arn: arn:aws:iam::996471697875:role/devops-demo-agent-role
 ---
 # Allow agent to read pods/deployments/events in its namespace
 apiVersion: rbac.authorization.k8s.io/v1
@@ -62,7 +62,7 @@ spec:
             - name: K8S_NAMESPACE
               value: "devops-demo"
             - name: BEDROCK_MODEL_ID
-              value: "anthropic.claude-sonnet-4-5"
+              value: "anthropic.claude-sonnet-4-5-20250929-v1:0"
           resources:
             requests:
               cpu: "100m"

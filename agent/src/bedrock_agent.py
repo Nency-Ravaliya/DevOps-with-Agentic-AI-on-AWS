@@ -11,7 +11,7 @@ from typing import AsyncGenerator
 from k8s_tools import TOOL_DEFINITIONS, TOOL_DISPATCH
 
 AWS_REGION   = os.getenv("AWS_REGION", "ap-south-1")
-MODEL_ID     = os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-sonnet-4-5")
+MODEL_ID     = os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-sonnet-4-5-20250929-v1:0")
 
 SYSTEM_PROMPT = """You are a live DevOps AI agent at Student Community Day Rajkot 2026.
 You are running in front of an audience of students and professionals.
