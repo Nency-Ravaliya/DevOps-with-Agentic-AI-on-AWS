@@ -1,0 +1,45 @@
+# ============================================================
+# THE BREAK SCENARIO — apply this during the live demo
+# kubectl apply -f k8s/broken-app.yaml
+#
+# What it does: sets APP_SECRET_KEY to empty string.
+# The app validates this on startup and exits with code 1.
+# Result: CrashLoopBackOff within ~90 seconds.
+# This is what the Bedrock AI agent will investigate!
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-app
+  namespace: devops-demo
+  annotations:
+    deployment.kubernetes.io/revision: "broken"
+    broken-by: "live-demo"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: demo-app
+  template:
+    metadata:
+      labels:
+        app: demo-app
+        version: broken
+    spec:
+      containers:
+        - name: demo-app
+          image: ${APP_IMAGE}
+          ports:
+            - containerPort: 3000
+          env:
+            - name: REDIS_URL
+              value: "redis://redis:6379"
+            - name: APP_SECRET_KEY
+              value: ""   # 👈 INTENTIONALLY EMPTY — causes crash on startup
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"

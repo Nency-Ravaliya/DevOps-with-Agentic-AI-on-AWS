@@ -1,0 +1,117 @@
+name: 🚀 Build → ECR → EKS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:  # manual trigger for the live demo
+
+env:
+  AWS_REGION:    ${{ secrets.AWS_REGION }}
+  ECR_REGISTRY:  ${{ secrets.ECR_REGISTRY }}
+  EKS_CLUSTER:   ${{ secrets.EKS_CLUSTER }}
+  NAMESPACE:     devops-demo
+
+permissions:
+  id-token: write   # OIDC — no long-lived keys
+  contents: read
+
+jobs:
+  # ── 1. BUILD & PUSH ───────────────────────────────────────────
+  build-and-push:
+    name: 🐳 Build & Push to ECR
+    runs-on: ubuntu-latest
+    outputs:
+      app-image:   ${{ steps.meta.outputs.app-image }}
+      agent-image: ${{ steps.meta.outputs.agent-image }}
+      short-sha:   ${{ steps.meta.outputs.short-sha }}
+
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🔐 Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🔑 Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: 🏷️ Set image tags
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "short-sha=$SHORT_SHA"                                                 >> $GITHUB_OUTPUT
+          echo "app-image=$ECR_REGISTRY/devops-demo-app:$SHORT_SHA"                  >> $GITHUB_OUTPUT
+          echo "agent-image=$ECR_REGISTRY/devops-demo-agent:$SHORT_SHA"              >> $GITHUB_OUTPUT
+
+      - name: 🏗️ Build & push app image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./app
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.app-image }}
+            ${{ env.ECR_REGISTRY }}/devops-demo-app:latest
+          cache-from: type=gha
+          cache-to:   type=gha,mode=max
+
+      - name: 🤖 Build & push agent image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./agent
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.agent-image }}
+            ${{ env.ECR_REGISTRY }}/devops-demo-agent:latest
+          cache-from: type=gha
+          cache-to:   type=gha,mode=max
+
+  # ── 2. DEPLOY TO EKS ──────────────────────────────────────────
+  deploy:
+    name: ☸️ Deploy to EKS
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    environment: production
+
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🔐 Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: ⚙️ Configure kubectl
+        run: aws eks update-kubeconfig --region $AWS_REGION --name $EKS_CLUSTER
+
+      - name: 📦 Apply Kubernetes manifests
+        run: |
+          # Substitute image tags into manifests
+          export APP_IMAGE="${{ needs.build-and-push.outputs.app-image }}"
+          export AGENT_IMAGE="${{ needs.build-and-push.outputs.agent-image }}"
+          export ECR_REGISTRY="${{ env.ECR_REGISTRY }}"
+
+          envsubst < k8s/namespace.yaml      | kubectl apply -f -
+          envsubst < k8s/redis.yaml          | kubectl apply -f -
+          envsubst < k8s/app-deployment.yaml | kubectl apply -f -
+          envsubst < k8s/agent-deployment.yaml | kubectl apply -f -
+
+      - name: ⏳ Wait for rollout
+        run: |
+          kubectl rollout status deployment/demo-app   -n $NAMESPACE --timeout=120s
+          kubectl rollout status deployment/demo-agent -n $NAMESPACE --timeout=120s
+
+      - name: ✅ Deployment summary
+        run: |
+          echo "════════════════════════════════════════"
+          echo "✅ DEPLOYED SUCCESSFULLY"
+          echo "   SHA:   ${{ needs.build-and-push.outputs.short-sha }}"
+          echo "   Image: ${{ needs.build-and-push.outputs.app-image }}"
+          echo ""
+          kubectl get pods -n $NAMESPACE
+          echo "════════════════════════════════════════"
