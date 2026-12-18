@@ -72,6 +72,14 @@ spec:
                   name: anthropic-secret
                   key: ANTHROPIC_API_KEY
                   optional: true
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: github-secret
+                  key: GITHUB_TOKEN
+                  optional: true
+            - name: GH_REPO
+              value: "Nency-Ravaliya/DevOps-with-Agentic-AI-on-AWS"
           resources:
             requests:
               cpu: "100m"
