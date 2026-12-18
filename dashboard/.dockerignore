@@ -1,0 +1,33 @@
+# Exclude everything that must NOT be in the builder stage.
+# node_modules is rebuilt by npm ci inside the container.
+# dist is produced by npm run build inside the container.
+
+node_modules/
+dist/
+.vite/
+
+# Environment files — secrets must come from K8s secrets / runtime env
+.env
+.env.*
+!.env.example
+
+# Git & CI
+.git/
+.github/
+.gitignore
+
+# Docs & config not needed in image
+*.md
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# macOS
+.DS_Store
+
+# Test artefacts
+coverage/
+.nyc_output/

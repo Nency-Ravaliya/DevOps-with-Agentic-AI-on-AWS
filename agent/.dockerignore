@@ -1,0 +1,39 @@
+# Only ship requirements.txt + src/ to the builder
+# Everything else is dev/test noise
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.venv/
+venv/
+.env
+.env.*
+
+# Tests & tooling
+tests/
+test_*.py
+*_test.py
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+
+# Git & CI
+.git/
+.github/
+.gitignore
+
+# Docs
+*.md
+docs/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# macOS
+.DS_Store

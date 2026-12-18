@@ -1,0 +1,83 @@
+# ── Python ──────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+.eggs/
+lib/
+lib64/
+*.so
+.venv/
+venv/
+env/
+ENV/
+.env
+.env.*
+!.env.example
+*.log
+
+# ── Node / npm ───────────────────────────────────
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.npm/
+.pnp.*
+.yarn/
+
+# ── Build outputs ────────────────────────────────
+dashboard/dist/
+dashboard/.vite/
+*.tsbuildinfo
+
+# ── Docker ───────────────────────────────────────
+.docker/
+
+# ── AWS / credentials ────────────────────────────
+.aws/
+*.pem
+*.key
+*.crt
+credentials
+aws-credentials.json
+
+# ── Kubernetes secrets ───────────────────────────
+*-secret.yaml
+*-secrets.yaml
+kubeconfig
+*.kubeconfig
+
+# ── Terraform ────────────────────────────────────
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfvars
+!*.tfvars.example
+
+# ── IDE / editors ────────────────────────────────
+.idea/
+.vscode/settings.json
+*.swp
+*.swo
+*~
+
+# ── macOS ────────────────────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# ── Misc ─────────────────────────────────────────
+*.tmp
+*.bak
+*.orig
+.cache/
+coverage/
+.nyc_output/
