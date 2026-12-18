@@ -19,12 +19,13 @@ type SvcState = {
   agentRunning:         boolean
   phase:                'idle' | 'investigating' | 'awaiting_approval' | 'fixing' | 'done'
   pendingApproval:      boolean
-  investigationSummary: string | null
+  investigationSummary: string | null  // transient — cleared by approve/dismiss
+  lastSummary:          string | null  // persistent — survives approve/dismiss, cleared only on next break
   pendingPR:            { url: string } | null
 }
 const emptySvcState = (): SvcState => ({
   manualBroken: false, agentLog: [], agentRunning: false,
-  phase: 'idle', pendingApproval: false, investigationSummary: null, pendingPR: null,
+  phase: 'idle', pendingApproval: false, investigationSummary: null, lastSummary: null, pendingPR: null,
 })
 
 const DOT: Record<ResourceStatus, string> = {
@@ -43,16 +44,38 @@ const LIVE_DEMO_SERVICES: ServiceRow[] = [
     id: 'nginx-frontend', name: 'nginx-frontend', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
     status: 'healthy', isReal: true, simulated: true,
     components: { pods: '2/2', deployment: 'healthy', service: 'LoadBalancer', configmap: 'present', secret: 'none', endpoints: '2', ingress: '/' },
+    k8sResources: [
+      { kind: 'Deployment', name: 'nginx-frontend', status: 'healthy', detail: '2/2 replicas ready', age: '12h' },
+      { kind: 'Service',    name: 'nginx-frontend', status: 'healthy', detail: 'LoadBalancer · 10.100.11.42', age: '12h' },
+      { kind: 'ConfigMap',  name: 'nginx-config',   status: 'healthy', detail: 'nginx.conf · 1 key', age: '12h' },
+      { kind: 'Endpoints',  name: 'nginx-frontend', status: 'healthy', detail: '2 addresses', age: '12h' },
+      { kind: 'Ingress',    name: 'nginx-ingress',  status: 'healthy', detail: 'host: demo.devops.local → /', age: '12h' },
+    ],
   },
   {
     id: 'backend-api', name: 'backend-api', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
     status: 'healthy', isReal: true, simulated: true,
     components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP', configmap: 'present', secret: 'present', endpoints: '3', ingress: '/api' },
+    k8sResources: [
+      { kind: 'Deployment', name: 'backend-api',    status: 'healthy', detail: '3/3 replicas ready', age: '12h' },
+      { kind: 'Service',    name: 'backend-api',    status: 'healthy', detail: 'ClusterIP · 10.96.44.21', age: '12h' },
+      { kind: 'ConfigMap',  name: 'backend-config', status: 'healthy', detail: 'app.env · 4 keys', age: '12h' },
+      { kind: 'Secret',     name: 'backend-secret', status: 'healthy', detail: 'Opaque · 2 keys', age: '12h' },
+      { kind: 'Endpoints',  name: 'backend-api',    status: 'healthy', detail: '3 addresses', age: '12h' },
+      { kind: 'Ingress',    name: 'api-ingress',    status: 'healthy', detail: 'host: demo.devops.local → /api', age: '12h' },
+    ],
   },
   {
     id: 'postgres-db', name: 'postgres-db', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
     status: 'healthy', isReal: true, simulated: true,
     components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP', configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none' },
+    k8sResources: [
+      { kind: 'Deployment', name: 'postgres-db',      status: 'healthy', detail: '1/1 replicas ready', age: '12h' },
+      { kind: 'Service',    name: 'postgres-db',      status: 'healthy', detail: 'ClusterIP · 10.96.5.99', age: '12h' },
+      { kind: 'ConfigMap',  name: 'postgres-config',  status: 'healthy', detail: 'postgresql.conf · 3 keys', age: '12h' },
+      { kind: 'Secret',     name: 'postgres-secret',  status: 'healthy', detail: 'Opaque · 2 keys (PGPASSWORD, PGUSER)', age: '12h' },
+      { kind: 'Endpoints',  name: 'postgres-db',      status: 'healthy', detail: '1 address', age: '12h' },
+    ],
   },
 ]
 
@@ -249,7 +272,7 @@ export default function App() {
   const { resources, lastUpdated, refresh } = useK8sResources()
   const audience = useAudienceStats()
 
-  const [selectedId,     setSelectedId]     = useState<string>('demo-app')
+  const [selectedId,     setSelectedId]     = useState<string>('nginx-frontend')
   const [nsFilter,       setNsFilter]       = useState('all')
   const [search,         setSearch]         = useState('')
   const [autoBreakFired, setAutoBreakFired] = useState(false)
@@ -320,11 +343,18 @@ export default function App() {
   // manualBroken per-service overrides status immediately before K8s propagates
   const liveServices = LIVE_DEMO_SERVICES.map(base => {
     const live = realServices.find(r => r.id === base.id) ?? base
+    // simulated services always use their own k8sResources (not from K8s poll)
+    const withResources = base.simulated ? { ...live, k8sResources: base.k8sResources, simulated: true } : { ...live, simulated: false }
     if (serviceStates[base.id]?.manualBroken) {
       const podCount = base.components.pods.replace(/\d+\//, '0/')
-      return { ...live, status: 'broken' as ResourceStatus, components: { ...live.components, pods: podCount, deployment: 'broken', endpoints: '0 addresses' } }
+      const brokenResources = (base.k8sResources ?? []).map(r =>
+        (r.kind === 'Deployment' || r.kind === 'Endpoints')
+          ? { ...r, status: 'broken' as ResourceStatus, detail: r.kind === 'Deployment' ? '0/? replicas ready — ImagePullBackOff' : '0 addresses' }
+          : r
+      )
+      return { ...withResources, status: 'broken' as ResourceStatus, k8sResources: brokenResources, components: { ...withResources.components, pods: podCount, deployment: 'broken', endpoints: '0 addresses' } }
     }
-    return { ...live, simulated: base.simulated }
+    return withResources
   })
 
   const extraReal   = realServices.filter(r => !LIVE_DEMO_SERVICES.some(b => b.id === r.id))
@@ -349,10 +379,10 @@ export default function App() {
     abortRefs.current[svcId]?.abort()
     abortRefs.current[svcId] = null
 
-    // Reset to a clean broken state — clears any previous investigation
+    // Reset to a clean broken state — clears any previous investigation including summary
     updateSvc(svcId, {
       manualBroken: true, agentRunning: false,
-      phase: 'idle', pendingApproval: false, investigationSummary: null, pendingPR: null,
+      phase: 'idle', pendingApproval: false, investigationSummary: null, lastSummary: null, pendingPR: null,
       agentLog: [{ event: 'error', message: `${svcId} broken — ImagePullBackOff triggered` }],
     })
 
@@ -369,7 +399,7 @@ export default function App() {
     abortRefs.current[svcId]?.abort()
     abortRefs.current[svcId] = new AbortController()
 
-    updateSvc(svcId, { agentLog: [], agentRunning: true, phase: 'investigating', pendingApproval: false, pendingPR: null, investigationSummary: null })
+    updateSvc(svcId, { agentLog: [], agentRunning: true, phase: 'investigating', pendingApproval: false, pendingPR: null, investigationSummary: null, lastSummary: null })
 
     try {
       const res = await fetch(`${AGENT_URL}/investigate`, {
@@ -392,7 +422,7 @@ export default function App() {
                 ...prev, [svcId]: {
                   ...cur,
                   agentLog: [...cur.agentLog, ev],
-                  ...(ev.needs_approval ? { pendingApproval: true, phase: 'awaiting_approval' as const, investigationSummary: ev.plain_summary ?? null } : {}),
+                  ...(ev.needs_approval ? { pendingApproval: true, phase: 'awaiting_approval' as const, investigationSummary: ev.plain_summary ?? null, lastSummary: ev.plain_summary ?? null } : {}),
                   ...(ev.event === 'pr_created' ? { pendingPR: { url: ev.pr_url || '' } } : {}),
                   ...(ev.event === 'done' && cur.phase !== 'awaiting_approval' ? { phase: 'done' as const } : {}),
                 }
@@ -414,7 +444,7 @@ export default function App() {
     const ctrl = new AbortController()
     abortRefs.current[svcId] = ctrl
 
-    updateSvc(svcId, { agentLog: [], agentRunning: true, phase: 'investigating', pendingApproval: false, pendingPR: null, investigationSummary: null })
+    updateSvc(svcId, { agentLog: [], agentRunning: true, phase: 'investigating', pendingApproval: false, pendingPR: null, investigationSummary: null, lastSummary: null })
 
     const events = makeSimEvents(svcId)
     for (const ev of events) {
@@ -427,7 +457,7 @@ export default function App() {
           ...prev, [svcId]: {
             ...cur,
             agentLog: [...cur.agentLog, ev],
-            ...(ev.needs_approval ? { pendingApproval: true, phase: 'awaiting_approval' as const, investigationSummary: ev.plain_summary ?? null } : {}),
+            ...(ev.needs_approval ? { pendingApproval: true, phase: 'awaiting_approval' as const, investigationSummary: ev.plain_summary ?? null, lastSummary: ev.plain_summary ?? null } : {}),
             ...(ev.event === 'done' && cur.phase !== 'awaiting_approval' ? { phase: 'done' as const } : {}),
           }
         }
@@ -726,6 +756,16 @@ export default function App() {
             <div className="border-t border-zinc-800 px-3 py-2.5">
               <p className="text-xs text-purple-500 font-mono mb-1">PR opened — merge to deploy fix</p>
               <a href={selState.pendingPR.url} target="_blank" rel="noopener noreferrer" className="text-purple-600 underline text-xs font-mono break-all block">{selState.pendingPR.url}</a>
+            </div>
+          )}
+
+          {/* Persistent incident summary — visible after investigation, survives approve/dismiss */}
+          {selState.lastSummary && !selState.pendingApproval && selState.phase !== 'investigating' && (
+            <div className="border-t border-zinc-800 mx-3 my-2 pl-3 border-l-2 border-orange-700/60">
+              <p className="text-xs font-semibold text-orange-400 mb-1 mt-2">
+                {selState.phase === 'done' || selState.phase === 'fixing' ? '✓ Incident summary' : 'Incident detected'}
+              </p>
+              <p className="text-zinc-400 text-xs leading-relaxed pb-2">{selState.lastSummary}</p>
             </div>
           )}
 
