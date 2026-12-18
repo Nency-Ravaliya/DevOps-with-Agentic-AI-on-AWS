@@ -35,6 +35,8 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+          audience: sts.amazonaws.com
+          role-session-name: GitHubActions-${{ github.run_id }}
 
       - name: 🔑 Login to Amazon ECR
         id: login-ecr
@@ -98,6 +100,8 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+          audience: sts.amazonaws.com
+          role-session-name: GitHubActions-${{ github.run_id }}
 
       - name: ⚙️ Configure kubectl
         run: aws eks update-kubeconfig --region $AWS_REGION --name $EKS_CLUSTER
