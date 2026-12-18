@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DevOps Demo · nginx-frontend</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #09090b; color: #f4f4f5; font-family: 'Inter', system-ui, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+    .card { border: 1px solid #27272a; border-radius: 12px; padding: 48px; max-width: 480px; text-align: center; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #22c55e; display: inline-block; margin-bottom: 24px; box-shadow: 0 0 10px #22c55e; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.5} }
+    h1 { font-size: 1.5rem; font-weight: 600; margin-bottom: 8px; }
+    .sub { color: #71717a; font-size: 0.875rem; margin-bottom: 32px; }
+    .badge { display: inline-flex; align-items: center; gap: 6px; background: #18181b; border: 1px solid #3f3f46; border-radius: 6px; padding: 6px 12px; font-size: 0.75rem; font-family: monospace; color: #a1a1aa; }
+    .rows { margin-top: 24px; display: flex; flex-direction: column; gap: 8px; }
+    .row { display: flex; justify-content: space-between; padding: 10px 14px; background: #18181b; border-radius: 8px; font-size: 0.8125rem; }
+    .label { color: #71717a; }
+    .val { color: #f4f4f5; font-family: monospace; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="dot"></div>
+    <h1>nginx-frontend</h1>
+    <p class="sub">Student Community Day · Rajkot 2026</p>
+    <div class="badge">namespace: devops-demo</div>
+    <div class="rows">
+      <div class="row"><span class="label">Service</span><span class="val">nginx-frontend</span></div>
+      <div class="row"><span class="label">Cluster</span><span class="val">devops-demo · ap-south-1</span></div>
+      <div class="row"><span class="label">Replicas</span><span class="val">2/2 ready</span></div>
+      <div class="row"><span class="label">Status</span><span class="val" style="color:#22c55e">Healthy</span></div>
+    </div>
+  </div>
+</body>
+</html>

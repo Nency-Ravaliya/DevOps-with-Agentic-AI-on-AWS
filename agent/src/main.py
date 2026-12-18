@@ -31,8 +31,12 @@ class InvestigateRequest(BaseModel):
     gh_repo: str = "Nency-Ravaliya/DevOps-with-Agentic-AI-on-AWS"
 
 
+class BreakRequest(BaseModel):
+    deployment_name: str = "demo-app"
+
+
 class ApproveRequest(BaseModel):
-    pass
+    deployment_name: str = "demo-app"
 
 
 @app.get("/health")
@@ -50,9 +54,9 @@ def k8s_resources():
 
 
 @app.post("/break-pod")
-def break_pod():
-    """Apply the broken deployment manifest (empty APP_SECRET_KEY → CrashLoopBackOff)."""
-    result = break_pod_deployment(NAMESPACE)
+def break_pod(req: BreakRequest = BreakRequest()):
+    """Break any deployment by patching to a non-existent image → ImagePullBackOff."""
+    result = break_pod_deployment(NAMESPACE, req.deployment_name)
     return result
 
 
@@ -80,26 +84,26 @@ async def investigate(req: InvestigateRequest):
 
 
 @app.post("/restore-pod")
-def restore_pod():
-    """Restore demo-app to the correct image (used by approve-fix flow)."""
-    return restore_pod_deployment(NAMESPACE)
+def restore_pod(req: BreakRequest = BreakRequest()):
+    """Restore any deployment to the correct image."""
+    return restore_pod_deployment(NAMESPACE, req.deployment_name)
 
 
 @app.post("/approve-fix")
-async def approve_fix_endpoint():
-    """Human approved the fix. Restore the image or apply agent patch."""
+async def approve_fix_endpoint(req: ApproveRequest = ApproveRequest()):
+    """Human approved the fix. Apply agent patch or restore image for the given deployment."""
     global _approved_fix
 
     async def event_stream():
         from bedrock_agent import get_pending_fix
         fix = get_pending_fix()
         if fix and fix.get("patch"):
-            result = apply_fix(fix.get("deployment_name", "demo-app"), fix.get("patch", {}))
+            result = apply_fix(fix.get("deployment_name", req.deployment_name), fix.get("patch", {}))
         else:
-            # Fallback: restore image
-            result = restore_pod_deployment(NAMESPACE)
+            # Fallback: restore image to :latest
+            result = restore_pod_deployment(NAMESPACE, req.deployment_name)
         if result.get("ok"):
-            yield f'data: {json.dumps({"event": "answer", "text": "✅ Fix applied! Pod is recovering..."})}\n\n'
+            yield f'data: {json.dumps({"event": "answer", "text": f"✅ Fix applied to {req.deployment_name}! Pod is recovering..."})}\n\n'
         else:
             yield f'data: {json.dumps({"event": "error", "message": result.get("error", "Unknown error")})}\n\n'
         yield 'data: {"event": "done"}\n\n'

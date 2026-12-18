@@ -20,10 +20,12 @@ jobs:
     name: 🐳 Build & Push to ECR
     runs-on: ubuntu-latest
     outputs:
-      app-image:       ${{ steps.meta.outputs.app-image }}
-      agent-image:     ${{ steps.meta.outputs.agent-image }}
-      dashboard-image: ${{ steps.meta.outputs.dashboard-image }}
-      short-sha:       ${{ steps.meta.outputs.short-sha }}
+      app-image:            ${{ steps.meta.outputs.app-image }}
+      agent-image:          ${{ steps.meta.outputs.agent-image }}
+      dashboard-image:      ${{ steps.meta.outputs.dashboard-image }}
+      nginx-frontend-image: ${{ steps.meta.outputs.nginx-frontend-image }}
+      backend-api-image:    ${{ steps.meta.outputs.backend-api-image }}
+      short-sha:            ${{ steps.meta.outputs.short-sha }}
 
     steps:
       - name: 📥 Checkout code
@@ -44,10 +46,17 @@ jobs:
         id: meta
         run: |
           SHORT_SHA="${GITHUB_SHA::7}"
-          echo "short-sha=$SHORT_SHA"                                                       >> $GITHUB_OUTPUT
-          echo "app-image=$ECR_REGISTRY/devops-demo-app:$SHORT_SHA"                        >> $GITHUB_OUTPUT
-          echo "agent-image=$ECR_REGISTRY/devops-demo-agent:$SHORT_SHA"                    >> $GITHUB_OUTPUT
-          echo "dashboard-image=$ECR_REGISTRY/devops-demo-dashboard:$SHORT_SHA"            >> $GITHUB_OUTPUT
+          echo "short-sha=$SHORT_SHA"                                                        >> $GITHUB_OUTPUT
+          echo "app-image=$ECR_REGISTRY/devops-demo-app:$SHORT_SHA"                         >> $GITHUB_OUTPUT
+          echo "agent-image=$ECR_REGISTRY/devops-demo-agent:$SHORT_SHA"                     >> $GITHUB_OUTPUT
+          echo "dashboard-image=$ECR_REGISTRY/devops-demo-dashboard:$SHORT_SHA"             >> $GITHUB_OUTPUT
+          echo "nginx-frontend-image=$ECR_REGISTRY/devops-nginx-frontend:$SHORT_SHA"        >> $GITHUB_OUTPUT
+          echo "backend-api-image=$ECR_REGISTRY/devops-backend-api:$SHORT_SHA"              >> $GITHUB_OUTPUT
+
+      - name: 📦 Ensure ECR repos exist for new services
+        run: |
+          aws ecr create-repository --repository-name devops-nginx-frontend --region $AWS_REGION || true
+          aws ecr create-repository --repository-name devops-backend-api     --region $AWS_REGION || true
 
       - name: 🏗️ Build & push app image
         uses: docker/build-push-action@v5
@@ -82,6 +91,28 @@ jobs:
           cache-from: type=gha
           cache-to:   type=gha,mode=max
 
+      - name: 🌐 Build & push nginx-frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./nginx-frontend
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.nginx-frontend-image }}
+            ${{ env.ECR_REGISTRY }}/devops-nginx-frontend:latest
+          cache-from: type=gha
+          cache-to:   type=gha,mode=max
+
+      - name: ⚙️ Build & push backend-api image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend-api
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.backend-api-image }}
+            ${{ env.ECR_REGISTRY }}/devops-backend-api:latest
+          cache-from: type=gha
+          cache-to:   type=gha,mode=max
+
   # ── 2. DEPLOY TO EKS ──────────────────────────────────────────
   deploy:
     name: ☸️ Deploy to EKS
@@ -104,24 +135,31 @@ jobs:
 
       - name: 📦 Apply Kubernetes manifests
         run: |
-          # Reconstruct image tags from SHA — avoids cross-job output issues
           SHORT_SHA="${GITHUB_SHA::7}"
           export APP_IMAGE="$ECR_REGISTRY/devops-demo-app:$SHORT_SHA"
           export AGENT_IMAGE="$ECR_REGISTRY/devops-demo-agent:$SHORT_SHA"
           export DASHBOARD_IMAGE="$ECR_REGISTRY/devops-demo-dashboard:$SHORT_SHA"
-          echo "Deploying: $APP_IMAGE"
+          export NGINX_FRONTEND_IMAGE="$ECR_REGISTRY/devops-nginx-frontend:$SHORT_SHA"
+          export BACKEND_API_IMAGE="$ECR_REGISTRY/devops-backend-api:$SHORT_SHA"
+          echo "Deploying SHA: $SHORT_SHA"
 
-          envsubst < k8s/namespace.yaml           | kubectl apply -f -
-          envsubst < k8s/redis.yaml               | kubectl apply -f -
-          envsubst < k8s/app-deployment.yaml      | kubectl apply -f -
-          envsubst < k8s/agent-deployment.yaml    | kubectl apply -f -
-          envsubst < k8s/dashboard-deployment.yaml | kubectl apply -f -
+          envsubst < k8s/namespace.yaml                  | kubectl apply -f -
+          envsubst < k8s/redis.yaml                      | kubectl apply -f -
+          envsubst < k8s/app-deployment.yaml             | kubectl apply -f -
+          envsubst < k8s/agent-deployment.yaml           | kubectl apply -f -
+          envsubst < k8s/dashboard-deployment.yaml       | kubectl apply -f -
+          kubectl apply -f k8s/postgres-db-deployment.yaml
+          envsubst < k8s/nginx-frontend-deployment.yaml  | kubectl apply -f -
+          envsubst < k8s/backend-api-deployment.yaml     | kubectl apply -f -
 
       - name: ⏳ Wait for rollout
         run: |
           kubectl rollout status deployment/demo-app       -n $NAMESPACE --timeout=120s
           kubectl rollout status deployment/demo-agent     -n $NAMESPACE --timeout=120s
           kubectl rollout status deployment/demo-dashboard -n $NAMESPACE --timeout=120s
+          kubectl rollout status deployment/nginx-frontend -n $NAMESPACE --timeout=120s
+          kubectl rollout status deployment/backend-api    -n $NAMESPACE --timeout=120s
+          kubectl rollout status deployment/postgres-db    -n $NAMESPACE --timeout=120s
 
       - name: ✅ Deployment summary
         run: |

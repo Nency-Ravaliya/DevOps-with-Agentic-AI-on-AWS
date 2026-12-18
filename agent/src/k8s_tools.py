@@ -124,55 +124,68 @@ def list_all_resources(namespace: str) -> dict:
     return {"resources": resources, "count": len(resources)}
 
 
-def break_pod_deployment(namespace: str) -> dict:
-    """Break demo-app by pointing to a non-existent image → ImagePullBackOff."""
+def break_pod_deployment(namespace: str, deployment_name: str = "demo-app") -> dict:
+    """Break any deployment by pointing to a non-existent image → ImagePullBackOff."""
     _load_k8s()
     apps_v1 = client.AppsV1Api()
-    # First read the current image so we can restore it on fix
     try:
-        dep = apps_v1.read_namespaced_deployment(name="demo-app", namespace=namespace)
+        dep = apps_v1.read_namespaced_deployment(name=deployment_name, namespace=namespace)
         current_image = dep.spec.template.spec.containers[0].image
-        # Store base image (strip any existing :broken tag)
-        base_image = current_image.replace(":broken", "").replace(":latest", "")
+        # Strip any previous broken tag so we don't double-nest it
+        import re
+        base_image = re.sub(r':broken.*$', '', current_image).replace(":latest", "")
         broken_image = f"{base_image}:broken-demo-{int(__import__('time').time())}"
+        container_name = dep.spec.template.spec.containers[0].name
     except Exception:
-        broken_image = "999999999999.dkr.ecr.ap-south-1.amazonaws.com/demo-app:broken"
+        broken_image = f"999999999999.dkr.ecr.ap-south-1.amazonaws.com/{deployment_name}:broken"
+        container_name = deployment_name
 
     patch = {
         "spec": {
-            "strategy": {"type": "Recreate", "rollingUpdate": None},  # null rollingUpdate or k8s rejects it
+            "strategy": {"type": "Recreate", "rollingUpdate": None},
             "template": {
                 "spec": {
-                    "containers": [{"name": "demo-app", "image": broken_image}]
+                    "containers": [{"name": container_name, "image": broken_image}]
                 }
             }
         }
     }
     try:
-        apps_v1.patch_namespaced_deployment(name="demo-app", namespace=namespace, body=patch)
-        return {"ok": True, "message": f"demo-app patched → {broken_image} → all pods terminating → ImagePullBackOff incoming"}
+        apps_v1.patch_namespaced_deployment(name=deployment_name, namespace=namespace, body=patch)
+        return {"ok": True, "message": f"{deployment_name} patched → {broken_image} → ImagePullBackOff incoming"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
 
-def restore_pod_deployment(namespace: str) -> dict:
-    """Restore demo-app to the correct ECR image."""
+def restore_pod_deployment(namespace: str, deployment_name: str = "demo-app") -> dict:
+    """Restore any deployment to its :latest ECR image."""
     _load_k8s()
     apps_v1 = client.AppsV1Api()
-    correct_image = f"996471697875.dkr.ecr.ap-south-1.amazonaws.com/devops-demo-app:latest"
+    try:
+        dep = apps_v1.read_namespaced_deployment(name=deployment_name, namespace=namespace)
+        current_image = dep.spec.template.spec.containers[0].image
+        container_name = dep.spec.template.spec.containers[0].name
+        # Restore: strip broken tag and use :latest
+        import re
+        base_image = re.sub(r':.*$', '', current_image)
+        correct_image = f"{base_image}:latest"
+    except Exception:
+        correct_image = f"996471697875.dkr.ecr.ap-south-1.amazonaws.com/devops-{deployment_name}:latest"
+        container_name = deployment_name
+
     patch = {
         "spec": {
             "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}},
             "template": {
                 "spec": {
-                    "containers": [{"name": "demo-app", "image": correct_image}]
+                    "containers": [{"name": container_name, "image": correct_image}]
                 }
             }
         }
     }
     try:
-        apps_v1.patch_namespaced_deployment(name="demo-app", namespace=namespace, body=patch)
-        return {"ok": True, "message": f"demo-app restored → {correct_image}"}
+        apps_v1.patch_namespaced_deployment(name=deployment_name, namespace=namespace, body=patch)
+        return {"ok": True, "message": f"{deployment_name} restored → {correct_image}"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 

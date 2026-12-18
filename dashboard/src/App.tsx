@@ -45,7 +45,7 @@ const HIDDEN_K8S_SERVICES = new Set(['demo-app', 'demo-agent', 'demo-dashboard',
 const LIVE_DEMO_SERVICES: ServiceRow[] = [
   {
     id: 'nginx-frontend', name: 'nginx-frontend', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
-    status: 'healthy', isReal: true, simulated: true,
+    status: 'healthy', isReal: true, simulated: false,
     components: { pods: '2/2', deployment: 'healthy', service: 'LoadBalancer', configmap: 'present', secret: 'none', endpoints: '2', ingress: '/' },
     k8sResources: [
       { kind: 'Deployment', name: 'nginx-frontend', status: 'healthy', detail: '2/2 replicas ready', age: '12h' },
@@ -57,7 +57,7 @@ const LIVE_DEMO_SERVICES: ServiceRow[] = [
   },
   {
     id: 'backend-api', name: 'backend-api', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
-    status: 'healthy', isReal: true, simulated: true,
+    status: 'healthy', isReal: true, simulated: false,
     components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP', configmap: 'present', secret: 'present', endpoints: '3', ingress: '/api' },
     k8sResources: [
       { kind: 'Deployment', name: 'backend-api',    status: 'healthy', detail: '3/3 replicas ready', age: '12h' },
@@ -70,7 +70,7 @@ const LIVE_DEMO_SERVICES: ServiceRow[] = [
   },
   {
     id: 'postgres-db', name: 'postgres-db', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
-    status: 'healthy', isReal: true, simulated: true,
+    status: 'healthy', isReal: true, simulated: false,
     components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP', configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none' },
     k8sResources: [
       { kind: 'Deployment', name: 'postgres-db',      status: 'healthy', detail: '1/1 replicas ready', age: '12h' },
@@ -391,7 +391,10 @@ export default function App() {
 
     if (isReal) {
       try {
-        await fetch(`${AGENT_URL}/break-pod`, { method: 'POST' })
+        await fetch(`${AGENT_URL}/break-pod`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deployment_name: svcId }),
+        })
         setTimeout(refresh, 400); setTimeout(refresh, 1200)
       } catch { /* UI state already set above */ }
     }
@@ -473,7 +476,10 @@ export default function App() {
   const realApproveFix = useCallback(async (svcId: string) => {
     updateSvc(svcId, { phase: 'fixing', pendingApproval: false, investigationSummary: null })
     try {
-      const res = await fetch(`${AGENT_URL}/approve-fix`, { method: 'POST' })
+      const res = await fetch(`${AGENT_URL}/approve-fix`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deployment_name: svcId }),
+      })
       const reader = res.body!.getReader(); const decoder = new TextDecoder(); let buf = ''
       while (true) {
         const { done, value } = await reader.read(); if (done) break
