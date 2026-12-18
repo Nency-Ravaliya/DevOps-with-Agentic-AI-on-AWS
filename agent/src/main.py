@@ -58,7 +58,7 @@ def _create_fix_pr(deployment_name: str, gh_repo: str) -> dict:
 
     try:
         # 1. Get main branch SHA
-        r = http_requests.get(f"{base_url}/git/ref/heads/main", headers=headers, timeout=10)
+        r = http_requests.get(f"{base_url}/git/refs/heads/main", headers=headers, timeout=10)
         r.raise_for_status()
         main_sha = r.json()["object"]["sha"]
 

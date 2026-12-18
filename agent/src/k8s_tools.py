@@ -131,9 +131,9 @@ def break_pod_deployment(namespace: str, deployment_name: str = "demo-app") -> d
     try:
         dep = apps_v1.read_namespaced_deployment(name=deployment_name, namespace=namespace)
         current_image = dep.spec.template.spec.containers[0].image
-        # Strip any previous broken tag so we don't double-nest it
+        # Strip any existing tag (SHA, :latest, :broken-*) to get the bare image name
         import re
-        base_image = re.sub(r':broken.*$', '', current_image).replace(":latest", "")
+        base_image = re.sub(r':[^/]+$', '', current_image)
         broken_image = f"{base_image}:broken-demo-{int(__import__('time').time())}"
         container_name = dep.spec.template.spec.containers[0].name
     except Exception:
