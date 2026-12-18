@@ -14,6 +14,22 @@ type AudienceStats    = { totalJoined: number; reactions: Record<string, number>
 type ComponentSummary = { pods: string; deployment: string; service: string; configmap: string; secret: string; endpoints: string; ingress: string }
 type ServiceRow       = { id: string; name: string; namespace: string; env: string; team: string; components: ComponentSummary; status: ResourceStatus; isReal: boolean; k8sResources?: K8sResource[] }
 
+// ── per-service agent state ───────────────────────────────────────────────────
+type SvcState = {
+  manualBroken:        boolean
+  agentLog:            AgentEvent[]
+  agentRunning:        boolean
+  phase:               'idle' | 'investigating' | 'awaiting_approval' | 'fixing' | 'done'
+  pendingApproval:     boolean
+  investigationSummary: string | null
+  pendingPR:           { url: string } | null
+}
+
+const emptySvcState = (): SvcState => ({
+  manualBroken: false, agentLog: [], agentRunning: false,
+  phase: 'idle', pendingApproval: false, investigationSummary: null, pendingPR: null,
+})
+
 // ── status encoding: color is signal, never decoration ───────────────────────
 const DOT: Record<ResourceStatus, string> = {
   healthy:  'bg-emerald-500',
@@ -222,7 +238,8 @@ function ApprovalCard({ summary, onApprove, onReject }: { summary: string; onApp
 }
 
 /** Sidebar row — left border = selected, dot = status, pods right-aligned mono */
-function SidebarRow({ svc, selected, onClick }: { svc: ServiceRow; selected: boolean; onClick: () => void }) {
+function SidebarRow({ svc, selected, broken, onClick }: { svc: ServiceRow; selected: boolean; broken: boolean; onClick: () => void }) {
+  const displayStatus = broken ? 'broken' : svc.status
   return (
     <div
       onClick={onClick}
@@ -233,7 +250,7 @@ function SidebarRow({ svc, selected, onClick }: { svc: ServiceRow; selected: boo
       }`}
     >
       <div className="flex items-center gap-2 min-w-0">
-        <Dot status={svc.status} />
+        <Dot status={displayStatus} />
         <span className={`text-sm truncate ${selected ? 'text-zinc-100' : 'text-zinc-400 group-hover:text-zinc-200'}`}>
           {svc.name}
         </span>
@@ -244,7 +261,7 @@ function SidebarRow({ svc, selected, onClick }: { svc: ServiceRow; selected: boo
         )}
       </div>
       <span className={`text-xs font-mono tabular-nums flex-shrink-0 ml-2 ${
-        svc.status === 'broken' ? 'text-red-500' : 'text-zinc-700'
+        displayStatus === 'broken' ? 'text-red-500' : 'text-zinc-700'
       }`}>
         {svc.components.pods}
       </span>
@@ -257,31 +274,44 @@ export default function App() {
   const { resources, lastUpdated, refresh } = useK8sResources()
   const audience = useAudienceStats()
 
-  const [selectedId,          setSelectedId]          = useState<string | null>('demo-app')
-  const [agentLog,             setAgentLog]             = useState<AgentEvent[]>([])
-  const [agentRunning,         setAgentRunning]         = useState(false)
-  const [phase,                setPhase]                = useState<'idle'|'investigating'|'awaiting_approval'|'fixing'|'done'>('idle')
-  const [pendingApproval,      setPendingApproval]      = useState(false)
-  const [podBroken,            setPodBroken]            = useState(false)
-  const [manualBroken,         setManualBroken]         = useState(false)
-  const [autoBreakFired,       setAutoBreakFired]       = useState(false)
-  const [nsFilter,             setNsFilter]             = useState('all')
-  const [search,               setSearch]               = useState('')
-  const [investigationSummary, setInvestigationSummary] = useState<string | null>(null)
-  const [pendingPR,            setPendingPR]            = useState<{ url: string }|null>(null)
-  const logEndRef   = useRef<HTMLDivElement>(null)
-  const investigateAbortRef = useRef<AbortController | null>(null)
+  const [selectedId,    setSelectedId]    = useState<string | null>('demo-app')
+  const [nsFilter,      setNsFilter]      = useState('all')
+  const [search,        setSearch]        = useState('')
+  const [autoBreakFired, setAutoBreakFired] = useState(false)
+
+  // Per-service state: each live service has its own independent context
+  const [serviceStates, setServiceStates] = useState<Record<string, SvcState>>({})
+  // AbortControllers live outside React state to avoid stale closure issues
+  const abortRefs = useRef<Record<string, AbortController | null>>({})
+  const logEndRef = useRef<HTMLDivElement>(null)
+
+  const getSvcState = (id: string): SvcState => serviceStates[id] ?? emptySvcState()
+  const updateSvc = useCallback((id: string, patch: Partial<SvcState>) => {
+    setServiceStates(prev => ({
+      ...prev,
+      [id]: { ...(prev[id] ?? emptySvcState()), ...patch },
+    }))
+  }, [])
 
   const breakVotes   = audience.reactions?.breakit || 0
   const thresholdPct = Math.min(100, (breakVotes / BREAK_THRESHOLD) * 100)
 
-  useEffect(() => { logEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [agentLog])
-  useEffect(() => { if (breakVotes >= BREAK_THRESHOLD && !autoBreakFired) { setAutoBreakFired(true); breakPod() } }, [breakVotes, autoBreakFired])
-  // podBroken = manually triggered OR K8s poll confirms broken — whichever is true
+  const selState = selectedId ? getSvcState(selectedId) : emptySvcState()
+  useEffect(() => { logEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [selState.agentLog])
+
+  // Check if a service is broken: manual override OR K8s reports broken
+  const isServiceBroken = useCallback((id: string) => {
+    const k8sBroken = resources.some(r => r.kind === 'Deployment' && r.name === id && r.status === 'broken')
+    return k8sBroken || (serviceStates[id]?.manualBroken ?? false)
+  }, [resources, serviceStates])
+
+  // Auto-break demo-app when vote threshold reached
   useEffect(() => {
-    const k8sBroken = resources.some(r => r.kind === 'Deployment' && r.status === 'broken')
-    setPodBroken(k8sBroken || manualBroken)
-  }, [resources, manualBroken])
+    if (breakVotes >= BREAK_THRESHOLD && !autoBreakFired) {
+      setAutoBreakFired(true)
+      breakPod('demo-app')
+    }
+  }, [breakVotes, autoBreakFired])
 
   // Derive live service rows from K8s poll
   const realServices: ServiceRow[] = (() => {
@@ -310,10 +340,11 @@ export default function App() {
   })()
 
   // Live services: baseline always visible; K8s poll wins when present
-  // manualBroken overrides demo-app status immediately — before K8s propagates the change
+  // Per-service manualBroken overrides status immediately before K8s propagates
   const liveServices = LIVE_DEMO_SERVICES.map(base => {
     const live = realServices.find(r => r.id === base.id) ?? base
-    if (manualBroken && live.id === 'demo-app') {
+    const svcManualBroken = serviceStates[base.id]?.manualBroken ?? false
+    if (svcManualBroken) {
       return {
         ...live,
         status: 'broken' as ResourceStatus,
@@ -330,34 +361,44 @@ export default function App() {
     (nsFilter === 'all' || s.namespace === nsFilter) &&
     (search === '' || s.name.toLowerCase().includes(search.toLowerCase()))
   )
-  const selected   = selectedId ? allServices.find(s => s.id === selectedId) ?? null : null
+  const selected = selectedId ? allServices.find(s => s.id === selectedId) ?? null : null
 
   const totalSvc   = allServices.length
-  const brokenSvc  = allServices.filter(s => s.status === 'broken').length
-  const healthySvc = allServices.filter(s => s.status === 'healthy').length
+  const brokenSvc  = allServices.filter(s => s.status === 'broken' || (s.isReal && isServiceBroken(s.id))).length
+  const healthySvc = allServices.filter(s => s.status === 'healthy' && !isServiceBroken(s.id)).length
 
-  const breakPod = useCallback(async () => {
+  // ── per-service actions ───────────────────────────────────────────────────
+
+  async function breakPod(serviceId: string) {
     try {
       await fetch(`${AGENT_URL}/break-pod`, { method: 'POST' })
-      setManualBroken(true)
-      setAgentLog([{ event: 'error', message: 'demo-app broken — ImagePullBackOff triggered' }])
+      updateSvc(serviceId, {
+        manualBroken: true,
+        agentLog: [{ event: 'error', message: `${serviceId} broken — ImagePullBackOff triggered` }],
+      })
       setTimeout(refresh, 400); setTimeout(refresh, 1200)
     } catch {
-      setAgentLog([{ event: 'error', message: `Agent unreachable at ${AGENT_URL} — is kubectl port-forward running?` }])
+      updateSvc(serviceId, {
+        agentLog: [{ event: 'error', message: `Agent unreachable at ${AGENT_URL} — is kubectl port-forward running?` }],
+      })
     }
-  }, [refresh])
+  }
 
-  const startInvestigation = useCallback(async () => {
-    // Cancel any in-flight SSE stream before starting a new investigation
-    investigateAbortRef.current?.abort()
-    investigateAbortRef.current = new AbortController()
-    setAgentLog([]); setAgentRunning(true); setPendingApproval(false); setPendingPR(null)
-    setPhase('investigating'); setInvestigationSummary(null)
+  const startInvestigation = useCallback(async (serviceId: string) => {
+    // Cancel any in-flight SSE stream for this service before starting a new one
+    abortRefs.current[serviceId]?.abort()
+    abortRefs.current[serviceId] = new AbortController()
+
+    updateSvc(serviceId, {
+      agentLog: [], agentRunning: true, pendingApproval: false,
+      pendingPR: null, phase: 'investigating', investigationSummary: null,
+    })
+
     try {
       const res = await fetch(`${AGENT_URL}/investigate`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deployment_name: 'demo-app', gh_repo: GH_REPO }),
-        signal: investigateAbortRef.current.signal,
+        body: JSON.stringify({ deployment_name: serviceId, gh_repo: GH_REPO }),
+        signal: abortRefs.current[serviceId]!.signal,
       })
       const reader = res.body!.getReader(); const decoder = new TextDecoder(); let buf = ''
       while (true) {
@@ -368,27 +409,41 @@ export default function App() {
           if (!line.startsWith('data: ')) continue
           try {
             const ev: AgentEvent = JSON.parse(line.slice(6))
-            setAgentLog(prev => [...prev, ev])
-            if (ev.needs_approval) {
-              setPendingApproval(true); setPhase('awaiting_approval')
-              if (ev.plain_summary) setInvestigationSummary(ev.plain_summary)
-            }
-            if (ev.event === 'pr_created') setPendingPR({ url: ev.pr_url || '' })
-            if (ev.event === 'done') setPhase(p => p === 'awaiting_approval' ? p : 'done')
+            setServiceStates(prev => ({
+              ...prev,
+              [serviceId]: {
+                ...(prev[serviceId] ?? emptySvcState()),
+                agentLog: [...(prev[serviceId]?.agentLog ?? []), ev],
+                ...(ev.needs_approval ? {
+                  pendingApproval: true,
+                  phase: 'awaiting_approval' as const,
+                  ...(ev.plain_summary ? { investigationSummary: ev.plain_summary } : {}),
+                } : {}),
+                ...(ev.event === 'pr_created' ? { pendingPR: { url: ev.pr_url || '' } } : {}),
+                ...(ev.event === 'done' ? {
+                  phase: (prev[serviceId]?.phase === 'awaiting_approval' ? 'awaiting_approval' : 'done') as SvcState['phase'],
+                } : {}),
+              }
+            }))
           } catch {}
         }
       }
     } catch (e: unknown) {
-      // Ignore abort errors — these are intentional cancellations on re-investigate
       if (e instanceof Error && e.name !== 'AbortError') {
-        setAgentLog(prev => [...prev, { event: 'error', message: String(e) }])
+        setServiceStates(prev => ({
+          ...prev,
+          [serviceId]: {
+            ...(prev[serviceId] ?? emptySvcState()),
+            agentLog: [...(prev[serviceId]?.agentLog ?? []), { event: 'error', message: String(e) }],
+          }
+        }))
       }
     }
-    setAgentRunning(false)
-  }, [])
+    updateSvc(serviceId, { agentRunning: false })
+  }, [updateSvc])
 
-  const approveFix = useCallback(async () => {
-    setPhase('fixing'); setPendingApproval(false); setInvestigationSummary(null)
+  const approveFix = useCallback(async (serviceId: string) => {
+    updateSvc(serviceId, { phase: 'fixing', pendingApproval: false, investigationSummary: null })
     try {
       const res = await fetch(`${AGENT_URL}/approve-fix`, { method: 'POST' })
       const reader = res.body!.getReader(); const decoder = new TextDecoder(); let buf = ''
@@ -400,15 +455,24 @@ export default function App() {
           if (!line.startsWith('data: ')) continue
           try {
             const ev: AgentEvent = JSON.parse(line.slice(6))
-            if (ev.event === 'answer' || ev.event === 'error') setAgentLog(prev => [...prev, ev])
+            if (ev.event === 'answer' || ev.event === 'error') {
+              setServiceStates(prev => ({
+                ...prev,
+                [serviceId]: {
+                  ...(prev[serviceId] ?? emptySvcState()),
+                  agentLog: [...(prev[serviceId]?.agentLog ?? []), ev],
+                }
+              }))
+            }
           } catch {}
         }
       }
-      setManualBroken(false); setAutoBreakFired(false)
+      updateSvc(serviceId, { manualBroken: false })
+      if (serviceId === 'demo-app') setAutoBreakFired(false)
       setTimeout(refresh, 600); setTimeout(refresh, 2000); setTimeout(refresh, 4000)
     } catch {}
-    setPhase('done')
-  }, [refresh])
+    updateSvc(serviceId, { phase: 'done' })
+  }, [refresh, updateSvc])
 
   const phaseChip: Record<string, string> = {
     idle:              'text-zinc-700 border-zinc-800',
@@ -422,6 +486,8 @@ export default function App() {
     fixing: 'Applying fix', done: 'Done',
   }
 
+  const selBroken = selected?.isReal ? isServiceBroken(selected.id) : false
+
   return (
     <div
       className="h-screen flex flex-col bg-zinc-950 text-zinc-100 overflow-hidden"
@@ -429,10 +495,8 @@ export default function App() {
     >
       {/* ── top bar ─────────────────────────────────────────────────── */}
       <header className="h-10 flex-shrink-0 flex items-center justify-between px-4 border-b border-zinc-800/80">
-        {/* left: cluster identity */}
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            {/* k8s wheel icon */}
             <svg className="w-4 h-4 text-zinc-500 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
               <circle cx="12" cy="12" r="3"/>
               <path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/>
@@ -441,10 +505,7 @@ export default function App() {
             <span className="text-zinc-700 text-sm">/</span>
             <span className="text-xs text-zinc-500">ap-south-1 · EKS</span>
           </div>
-
           <div className="w-px h-3.5 bg-zinc-800" />
-
-          {/* health summary */}
           <div className="flex items-center gap-3 text-xs text-zinc-500 tabular-nums">
             <span>{totalSvc} services</span>
             <span className="flex items-center gap-1.5">
@@ -459,8 +520,6 @@ export default function App() {
             )}
           </div>
         </div>
-
-        {/* right: sync time + event name */}
         <div className="flex items-center gap-3 text-xs text-zinc-600 tabular-nums">
           {lastUpdated && <span>Synced {lastUpdated}</span>}
           <div className="w-px h-3.5 bg-zinc-800" />
@@ -471,7 +530,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* ── vote strip (only when votes are active) ──────────────────── */}
+      {/* ── vote strip ───────────────────────────────────────────────── */}
       {breakVotes > 0 && (
         <div className="h-8 flex-shrink-0 flex items-center gap-4 px-4 border-b border-zinc-800/80 bg-zinc-950">
           <span className="text-xs text-zinc-600">Break votes</span>
@@ -487,7 +546,6 @@ export default function App() {
           <span className={`text-xs font-mono tabular-nums ${breakVotes >= BREAK_THRESHOLD ? 'text-red-400 font-medium' : 'text-zinc-500'}`}>
             {breakVotes}/{BREAK_THRESHOLD}
           </span>
-          {/* reactions: text counters only, no emoji in chrome */}
           <div className="flex items-center gap-4 ml-1 text-xs text-zinc-600 tabular-nums">
             {[{ k: 'mindblown', label: 'wow' }, { k: 'waitwhat', label: 'wait' }, { k: 'thinking', label: 'hmm' }, { k: 'breakit', label: 'break' }].map(r => (
               <span key={r.k}>{r.label} <span className="font-mono">{audience.reactions?.[r.k] || 0}</span></span>
@@ -501,7 +559,6 @@ export default function App() {
 
         {/* ── sidebar ──────────────────────────────────────────────── */}
         <aside className="w-60 flex-shrink-0 flex flex-col border-r border-zinc-800/80">
-          {/* search */}
           <div className="p-2 border-b border-zinc-800/80">
             <div className="relative">
               <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -515,8 +572,6 @@ export default function App() {
               />
             </div>
           </div>
-
-          {/* namespace filter */}
           <div className="flex flex-wrap gap-1 p-2 border-b border-zinc-800/80">
             {namespaces.map(ns => (
               <button
@@ -530,30 +585,36 @@ export default function App() {
               </button>
             ))}
           </div>
-
-          {/* service list */}
           <div className="flex-1 overflow-y-auto py-1">
-            {/* live section */}
             {filtered.some(s => s.isReal) && (
               <>
                 <p className="px-3 pt-3 pb-1 text-xs font-medium text-zinc-700">Live · devops-demo</p>
                 {filtered.filter(s => s.isReal).map(svc => (
-                  <SidebarRow key={svc.id} svc={svc} selected={selectedId === svc.id} onClick={() => setSelectedId(svc.id)} />
+                  <SidebarRow
+                    key={svc.id}
+                    svc={svc}
+                    selected={selectedId === svc.id}
+                    broken={isServiceBroken(svc.id)}
+                    onClick={() => setSelectedId(svc.id)}
+                  />
                 ))}
               </>
             )}
-            {/* production section */}
             {filtered.some(s => !s.isReal) && (
               <>
                 <p className="px-3 pt-4 pb-1 text-xs font-medium text-zinc-700">Production cluster</p>
                 {filtered.filter(s => !s.isReal).map(svc => (
-                  <SidebarRow key={svc.id} svc={svc} selected={selectedId === svc.id} onClick={() => setSelectedId(svc.id)} />
+                  <SidebarRow
+                    key={svc.id}
+                    svc={svc}
+                    selected={selectedId === svc.id}
+                    broken={false}
+                    onClick={() => setSelectedId(svc.id)}
+                  />
                 ))}
               </>
             )}
           </div>
-
-          {/* footer counts */}
           <div className="px-3 py-2 border-t border-zinc-800/80 flex items-center justify-between">
             <span className="text-xs text-zinc-700 tabular-nums">{filtered.length} / {totalSvc}</span>
             <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
@@ -571,9 +632,9 @@ export default function App() {
               <div className="px-6 py-4 border-b border-zinc-800/80 flex items-start justify-between">
                 <div>
                   <div className="flex items-center gap-3 mb-1.5">
-                    <Dot status={selected.status} />
+                    <Dot status={selBroken ? 'broken' : selected.status} />
                     <h1 className="text-base font-semibold text-zinc-100 tracking-tight">{selected.name}</h1>
-                    <StatusChip status={selected.status} />
+                    <StatusChip status={selBroken ? 'broken' : selected.status} />
                     {selected.isReal && (
                       <span className="text-xs font-medium text-blue-400 border border-blue-700/50 px-1.5 py-px rounded leading-none">live</span>
                     )}
@@ -589,15 +650,15 @@ export default function App() {
                 {selected.isReal && (
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={breakPod}
-                      disabled={podBroken || agentRunning}
+                      onClick={() => breakPod(selected.id)}
+                      disabled={selBroken || selState.agentRunning}
                       className="px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-700 text-zinc-400 hover:border-red-700 hover:text-red-400 disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
                     >
                       Break pod
                     </button>
                     <button
-                      onClick={startInvestigation}
-                      disabled={agentRunning || !podBroken}
+                      onClick={() => startInvestigation(selected.id)}
+                      disabled={selState.agentRunning || !selBroken}
                       className="px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
                     >
                       Investigate
@@ -607,18 +668,18 @@ export default function App() {
               </div>
 
               {/* incident alert bar */}
-              {selected.status === 'broken' && (
+              {selBroken && (
                 <div className="mx-6 mt-4 flex items-start gap-3 border border-red-900/40 bg-red-950/30 rounded-md px-4 py-3">
                   <div className="w-px self-stretch bg-red-700 flex-shrink-0" />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-red-400">Service unavailable</p>
                     <p className="text-xs text-zinc-500 mt-0.5">
                       Pods are in <span className="font-mono text-zinc-400">ImagePullBackOff</span> — the deployment points to an image tag that does not exist.
-                      {!agentRunning && podBroken && ' Use AI investigation to find and apply a fix.'}
+                      {!selState.agentRunning && ' Use AI investigation to find and apply a fix.'}
                     </p>
                   </div>
-                  {!agentRunning && (
-                    <button onClick={startInvestigation} className="flex-shrink-0 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-500 text-white transition-colors">
+                  {!selState.agentRunning && (
+                    <button onClick={() => startInvestigation(selected.id)} className="flex-shrink-0 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-500 text-white transition-colors">
                       Investigate
                     </button>
                   )}
@@ -628,7 +689,7 @@ export default function App() {
               {/* component status */}
               <div className="px-6 mt-5">
                 <p className="text-xs font-medium text-zinc-600 mb-2">Components</p>
-                <ComponentTable components={selected.components} broken={selected.status === 'broken'} />
+                <ComponentTable components={selected.components} broken={selBroken} />
               </div>
 
               {/* resource table (live) */}
@@ -710,10 +771,8 @@ export default function App() {
           )}
         </main>
 
-        {/* ── ai panel ─────────────────────────────────────────────── */}
+        {/* ── ai panel — context switches with selected service ─────── */}
         <aside className="w-80 flex-shrink-0 flex flex-col border-l border-zinc-800/80">
-
-          {/* panel header */}
           <div className="h-10 flex-shrink-0 flex items-center justify-between px-3 border-b border-zinc-800/80">
             <div className="flex items-center gap-2">
               <svg className="w-4 h-4 text-zinc-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -724,46 +783,51 @@ export default function App() {
                 <p className="text-xs text-zinc-700 font-mono leading-none mt-0.5">claude-sonnet-4-6</p>
               </div>
             </div>
-            <span className={`text-xs font-mono px-2 py-0.5 rounded border ${phaseChip[phase]}`}>
-              {phaseLabel[phase]}
+            <span className={`text-xs font-mono px-2 py-0.5 rounded border ${phaseChip[selState.phase]}`}>
+              {phaseLabel[selState.phase]}
             </span>
           </div>
 
-          {/* terminal output — dark field, monospace, event-type colors */}
+          {/* terminal output — scoped to selected service */}
           <div className="flex-1 overflow-y-auto p-3 font-mono bg-black/50">
-            {agentLog.length === 0 ? (
+            {selState.agentLog.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center gap-1">
                 <p className="text-xs text-zinc-800 font-mono">ready</p>
                 <p className="text-xs text-zinc-900 font-mono">break a pod, then click Investigate</p>
+                {selected?.isReal && (
+                  <p className="text-xs text-zinc-900 font-mono mt-1 text-center px-4">
+                    viewing: {selected.name}
+                  </p>
+                )}
               </div>
             ) : (
-              agentLog.map((e, i) => <TerminalLine key={i} ev={e} />)
+              selState.agentLog.map((e, i) => <TerminalLine key={i} ev={e} />)
             )}
             <div ref={logEndRef} />
           </div>
 
           {/* PR created */}
-          {pendingPR && (
+          {selState.pendingPR && (
             <div className="border-t border-zinc-800 px-3 py-2.5">
               <p className="text-xs text-purple-500 font-mono mb-1">PR opened — merge to deploy fix</p>
-              <a href={pendingPR.url} target="_blank" rel="noopener noreferrer" className="text-purple-600 underline text-xs font-mono break-all block">{pendingPR.url}</a>
+              <a href={selState.pendingPR.url} target="_blank" rel="noopener noreferrer" className="text-purple-600 underline text-xs font-mono break-all block">{selState.pendingPR.url}</a>
             </div>
           )}
 
           {/* approval card */}
-          {pendingApproval && investigationSummary && (
+          {selState.pendingApproval && selState.investigationSummary && selectedId && (
             <ApprovalCard
-              summary={investigationSummary}
-              onApprove={approveFix}
-              onReject={() => { setPendingApproval(false); setInvestigationSummary(null); setPhase('idle') }}
+              summary={selState.investigationSummary}
+              onApprove={() => approveFix(selectedId)}
+              onReject={() => updateSvc(selectedId, { pendingApproval: false, investigationSummary: null, phase: 'idle' })}
             />
           )}
-          {pendingApproval && !investigationSummary && (
+          {selState.pendingApproval && !selState.investigationSummary && selectedId && (
             <div className="border-t border-zinc-800 p-3">
               <p className="text-xs text-zinc-500 mb-2">Investigation complete — approve the fix?</p>
               <div className="flex gap-2">
-                <button onClick={approveFix} className="flex-1 py-1.5 rounded-md text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white transition-colors">Apply fix</button>
-                <button onClick={() => { setPendingApproval(false); setPhase('idle') }} className="px-3 py-1.5 rounded-md text-xs font-medium text-zinc-400 border border-zinc-700 hover:border-zinc-600 transition-colors">Dismiss</button>
+                <button onClick={() => approveFix(selectedId)} className="flex-1 py-1.5 rounded-md text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white transition-colors">Apply fix</button>
+                <button onClick={() => updateSvc(selectedId, { pendingApproval: false, phase: 'idle' })} className="px-3 py-1.5 rounded-md text-xs font-medium text-zinc-400 border border-zinc-700 hover:border-zinc-600 transition-colors">Dismiss</button>
               </div>
             </div>
           )}
@@ -771,18 +835,18 @@ export default function App() {
           {/* action row */}
           <div className="border-t border-zinc-800/80 p-3 flex gap-2">
             <button
-              onClick={breakPod}
-              disabled={podBroken || agentRunning}
+              onClick={() => selected?.isReal && breakPod(selected.id)}
+              disabled={!selected?.isReal || selBroken || selState.agentRunning}
               className="flex-1 py-1.5 rounded-md text-xs font-medium border border-zinc-700 text-zinc-500 hover:border-red-800 hover:text-red-400 disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
             >
               Break pod
             </button>
             <button
-              onClick={startInvestigation}
-              disabled={agentRunning || !podBroken}
+              onClick={() => selected?.isReal && startInvestigation(selected.id)}
+              disabled={!selected?.isReal || selState.agentRunning || !selBroken}
               className="flex-1 py-1.5 rounded-md text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
             >
-              {agentRunning ? 'Running…' : 'Investigate'}
+              {selState.agentRunning ? 'Running…' : 'Investigate'}
             </button>
           </div>
         </aside>
