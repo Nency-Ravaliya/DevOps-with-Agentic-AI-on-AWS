@@ -37,6 +37,9 @@ const TEXT: Record<ResourceStatus, string> = {
   pending: 'text-amber-400',   unknown: 'text-zinc-500',
 }
 
+// Services pulled from K8s poll that must never appear in the sidebar
+const HIDDEN_K8S_SERVICES = new Set(['demo-app', 'demo-agent', 'demo-dashboard', 'redis'])
+
 // ── live services: demo-app is the ONLY real K8s target; others are simulated ─
 // simulated=true → break/investigate/fix run in the UI without calling the backend
 const LIVE_DEMO_SERVICES: ServiceRow[] = [
@@ -357,7 +360,7 @@ export default function App() {
     return withResources
   })
 
-  const extraReal   = realServices.filter(r => !LIVE_DEMO_SERVICES.some(b => b.id === r.id))
+  const extraReal   = realServices.filter(r => !LIVE_DEMO_SERVICES.some(b => b.id === r.id) && !HIDDEN_K8S_SERVICES.has(r.id))
   const allServices = [...liveServices, ...extraReal, ...MOCK_SERVICES]
   const namespaces  = ['all', ...Array.from(new Set(allServices.map(s => s.namespace)))]
   const filtered    = allServices.filter(s =>
