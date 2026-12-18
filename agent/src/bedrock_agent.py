@@ -183,6 +183,12 @@ async def run_investigation(deployment_name: str, gh_repo: str = "") -> AsyncGen
             )
             # Ensure restore patch is always set so approve-fix works
             if not get_pending_fix():
+                _ecr_map = {
+                    "demo-app": "devops-demo-app",
+                    "nginx-frontend": "devops-nginx-frontend",
+                    "backend-api": "devops-backend-api",
+                }
+                ecr_repo = _ecr_map.get(deployment_name, f"devops-{deployment_name}")
                 set_pending_fix({
                     "deployment_name": deployment_name,
                     "patch": {
@@ -190,7 +196,7 @@ async def run_investigation(deployment_name: str, gh_repo: str = "") -> AsyncGen
                             "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}},
                             "template": {"spec": {"containers": [{
                                 "name": deployment_name,
-                                "image": "996471697875.dkr.ecr.ap-south-1.amazonaws.com/devops-demo-app:latest"
+                                "image": f"996471697875.dkr.ecr.ap-south-1.amazonaws.com/{ecr_repo}:latest"
                             }]}}
                         }
                     }
@@ -283,6 +289,12 @@ async def _mock_investigation(deployment_name: str, emit) -> AsyncGenerator[str,
     yield emit("thinking", {"text": analysis})
     await asyncio.sleep(0.5)
 
+    _ecr_map = {
+        "demo-app": "devops-demo-app",
+        "nginx-frontend": "devops-nginx-frontend",
+        "backend-api": "devops-backend-api",
+    }
+    ecr_repo = _ecr_map.get(deployment_name, f"devops-{deployment_name}")
     set_pending_fix({
         "deployment_name": deployment_name,
         "patch": {
@@ -290,7 +302,7 @@ async def _mock_investigation(deployment_name: str, emit) -> AsyncGenerator[str,
                 "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}},
                 "template": {"spec": {"containers": [{
                     "name": deployment_name,
-                    "image": "996471697875.dkr.ecr.ap-south-1.amazonaws.com/devops-demo-app:latest"
+                    "image": f"996471697875.dkr.ecr.ap-south-1.amazonaws.com/{ecr_repo}:latest"
                 }]}}
             }
         }
