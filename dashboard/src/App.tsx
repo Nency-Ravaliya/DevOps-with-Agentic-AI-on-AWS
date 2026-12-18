@@ -269,7 +269,8 @@ export default function App() {
   const [search,               setSearch]               = useState('')
   const [investigationSummary, setInvestigationSummary] = useState<string | null>(null)
   const [pendingPR,            setPendingPR]            = useState<{ url: string }|null>(null)
-  const logEndRef = useRef<HTMLDivElement>(null)
+  const logEndRef   = useRef<HTMLDivElement>(null)
+  const investigateAbortRef = useRef<AbortController | null>(null)
 
   const breakVotes   = audience.reactions?.breakit || 0
   const thresholdPct = Math.min(100, (breakVotes / BREAK_THRESHOLD) * 100)
@@ -347,13 +348,16 @@ export default function App() {
   }, [refresh])
 
   const startInvestigation = useCallback(async () => {
-    if (agentRunning) return
+    // Cancel any in-flight SSE stream before starting a new investigation
+    investigateAbortRef.current?.abort()
+    investigateAbortRef.current = new AbortController()
     setAgentLog([]); setAgentRunning(true); setPendingApproval(false); setPendingPR(null)
     setPhase('investigating'); setInvestigationSummary(null)
     try {
       const res = await fetch(`${AGENT_URL}/investigate`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ deployment_name: 'demo-app', gh_repo: GH_REPO }),
+        signal: investigateAbortRef.current.signal,
       })
       const reader = res.body!.getReader(); const decoder = new TextDecoder(); let buf = ''
       while (true) {
@@ -374,9 +378,14 @@ export default function App() {
           } catch {}
         }
       }
-    } catch (e: unknown) { setAgentLog(prev => [...prev, { event: 'error', message: String(e) }]) }
+    } catch (e: unknown) {
+      // Ignore abort errors — these are intentional cancellations on re-investigate
+      if (e instanceof Error && e.name !== 'AbortError') {
+        setAgentLog(prev => [...prev, { event: 'error', message: String(e) }])
+      }
+    }
     setAgentRunning(false)
-  }, [agentRunning])
+  }, [])
 
   const approveFix = useCallback(async () => {
     setPhase('fixing'); setPendingApproval(false); setInvestigationSummary(null)
