@@ -105,11 +105,12 @@ jobs:
 
       - name: 📦 Apply Kubernetes manifests
         run: |
-          # Substitute image tags into manifests
-          export APP_IMAGE="${{ needs.build-and-push.outputs.app-image }}"
-          export AGENT_IMAGE="${{ needs.build-and-push.outputs.agent-image }}"
-          export DASHBOARD_IMAGE="${{ needs.build-and-push.outputs.dashboard-image }}"
-          export ECR_REGISTRY="${{ env.ECR_REGISTRY }}"
+          # Reconstruct image tags from SHA — avoids cross-job output issues
+          SHORT_SHA="${GITHUB_SHA::7}"
+          export APP_IMAGE="$ECR_REGISTRY/devops-demo-app:$SHORT_SHA"
+          export AGENT_IMAGE="$ECR_REGISTRY/devops-demo-agent:$SHORT_SHA"
+          export DASHBOARD_IMAGE="$ECR_REGISTRY/devops-demo-dashboard:$SHORT_SHA"
+          echo "Deploying: $APP_IMAGE"
 
           envsubst < k8s/namespace.yaml           | kubectl apply -f -
           envsubst < k8s/redis.yaml               | kubectl apply -f -
