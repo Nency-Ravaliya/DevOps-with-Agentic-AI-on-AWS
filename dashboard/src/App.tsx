@@ -40,21 +40,6 @@ const TEXT: Record<ResourceStatus, string> = {
 // simulated=true → break/investigate/fix run in the UI without calling the backend
 const LIVE_DEMO_SERVICES: ServiceRow[] = [
   {
-    id: 'demo-app', name: 'demo-app', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
-    status: 'healthy', isReal: true, simulated: false,
-    components: { pods: '2/2', deployment: 'healthy', service: 'LoadBalancer', configmap: 'present', secret: 'present', endpoints: '2', ingress: '/app' },
-  },
-  {
-    id: 'demo-agent', name: 'demo-agent', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
-    status: 'healthy', isReal: true, simulated: true,
-    components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP', configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none' },
-  },
-  {
-    id: 'redis', name: 'redis', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
-    status: 'healthy', isReal: true, simulated: true,
-    components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP', configmap: 'none', secret: 'none', endpoints: '1', ingress: 'none' },
-  },
-  {
     id: 'nginx-frontend', name: 'nginx-frontend', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
     status: 'healthy', isReal: true, simulated: true,
     components: { pods: '2/2', deployment: 'healthy', service: 'LoadBalancer', configmap: 'present', secret: 'none', endpoints: '2', ingress: '/' },
@@ -303,11 +288,11 @@ export default function App() {
     return k8sBroken || (serviceStates[id]?.manualBroken ?? false)
   }, [resources, serviceStates])
 
-  // Auto-break demo-app when vote threshold reached
+  // Auto-break nginx-frontend when vote threshold reached
   useEffect(() => {
     if (breakVotes >= BREAK_THRESHOLD && !autoBreakFired) {
       setAutoBreakFired(true)
-      handleBreakPod('demo-app', false)
+      handleBreakPod('nginx-frontend', false)
     }
   }, [breakVotes, autoBreakFired]) // eslint-disable-line
 
@@ -470,7 +455,7 @@ export default function App() {
         }
       }
       updateSvc(svcId, { manualBroken: false })
-      if (svcId === 'demo-app') setAutoBreakFired(false)
+      if (svcId === 'nginx-frontend') setAutoBreakFired(false)
       setTimeout(refresh, 600); setTimeout(refresh, 2000); setTimeout(refresh, 4000)
     } catch {}
     updateSvc(svcId, { phase: 'done' })
