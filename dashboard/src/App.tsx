@@ -1,73 +1,86 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 
-const AGENT_URL = import.meta.env.VITE_AGENT_URL || 'http://localhost:8000'
-const APP_URL   = import.meta.env.VITE_APP_URL   || 'http://localhost:3000'
-const GH_REPO   = import.meta.env.VITE_GH_REPO  || 'Nency-Ravaliya/DevOps-with-Agentic-AI-on-AWS'
+const AGENT_URL       = import.meta.env.VITE_AGENT_URL || 'http://localhost:8000'
+const APP_URL         = import.meta.env.VITE_APP_URL   || 'http://localhost:3000'
+const GH_REPO         = import.meta.env.VITE_GH_REPO  || 'Nency-Ravaliya/DevOps-with-Agentic-AI-on-AWS'
 const BREAK_THRESHOLD = 15
 
-type ResourceStatus = 'healthy' | 'broken' | 'degraded' | 'pending' | 'unknown'
-type K8sResource = { kind: string; name: string; status: ResourceStatus; detail: string; age?: string; replicas?: string }
-type AgentEvent = { event: string; text?: string; tool?: string; message?: string; needs_approval?: boolean; pr_url?: string; input?: unknown; result?: unknown; plain_summary?: string; summary?: string }
-type AudienceStats = { totalJoined: number; reactions: Record<string, number>; ratings: Record<string, number>; takeaways: Record<string, number> }
+type ResourceStatus   = 'healthy' | 'broken' | 'degraded' | 'pending' | 'unknown'
+type K8sResource      = { kind: string; name: string; status: ResourceStatus; detail: string; age?: string; replicas?: string }
+type AgentEvent       = { event: string; text?: string; tool?: string; message?: string; needs_approval?: boolean; pr_url?: string; input?: unknown; result?: unknown; plain_summary?: string }
+type AudienceStats    = { totalJoined: number; reactions: Record<string, number>; ratings: Record<string, number>; takeaways: Record<string, number> }
+type ComponentSummary = { pods: string; deployment: string; service: string; configmap: string; secret: string; endpoints: string; ingress: string }
+type ServiceRow       = { id: string; name: string; namespace: string; env: string; team: string; components: ComponentSummary; status: ResourceStatus; isReal: boolean; k8sResources?: K8sResource[] }
 
-// Static mock services to simulate a real production cluster
-const MOCK_SERVICES: ServiceRow[] = [
-  { id: 'api-gateway',     name: 'api-gateway',       namespace: 'prod',    env: 'prod',    team: 'platform',  components: { pods: '3/3', deployment: 'healthy', service: 'LoadBalancer', configmap: 'present', secret: 'present', endpoints: '3', ingress: '/api' }, status: 'healthy', isReal: false },
-  { id: 'auth-service',    name: 'auth-service',      namespace: 'prod',    env: 'prod',    team: 'security',  components: { pods: '2/2', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '2', ingress: '/auth' }, status: 'healthy', isReal: false },
-  { id: 'user-service',    name: 'user-service',      namespace: 'prod',    env: 'prod',    team: 'backend',   components: { pods: '4/4', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '4', ingress: '/users' }, status: 'healthy', isReal: false },
-  { id: 'payment-service', name: 'payment-service',   namespace: 'prod',    env: 'prod',    team: 'finance',   components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '3', ingress: '/pay' }, status: 'healthy', isReal: false },
-  { id: 'notification',    name: 'notification-svc',  namespace: 'prod',    env: 'prod',    team: 'platform',  components: { pods: '2/2', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '2', ingress: 'none' }, status: 'healthy', isReal: false },
-  { id: 'email-worker',    name: 'email-worker',      namespace: 'prod',    env: 'prod',    team: 'platform',  components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none' }, status: 'healthy', isReal: false },
-  { id: 'order-service',   name: 'order-service',     namespace: 'prod',    env: 'prod',    team: 'backend',   components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '3', ingress: '/orders' }, status: 'healthy', isReal: false },
-  { id: 'inventory',       name: 'inventory-svc',     namespace: 'prod',    env: 'prod',    team: 'backend',   components: { pods: '2/2', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '2', ingress: '/inventory' }, status: 'healthy', isReal: false },
-  { id: 'search-svc',      name: 'search-service',    namespace: 'prod',    env: 'prod',    team: 'data',      components: { pods: '5/5', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '5', ingress: '/search' }, status: 'healthy', isReal: false },
-  { id: 'analytics',       name: 'analytics-svc',     namespace: 'prod',    env: 'prod',    team: 'data',      components: { pods: '2/2', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '2', ingress: '/analytics' }, status: 'healthy', isReal: false },
-  { id: 'cdn-proxy',       name: 'cdn-proxy',         namespace: 'infra',   env: 'prod',    team: 'infra',     components: { pods: '4/4', deployment: 'healthy', service: 'NodePort',    configmap: 'present', secret: 'none',    endpoints: '4', ingress: '*.cdn' }, status: 'healthy', isReal: false },
-  { id: 'kafka-broker',    name: 'kafka-broker',      namespace: 'infra',   env: 'prod',    team: 'infra',     components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '3', ingress: 'none' }, status: 'healthy', isReal: false },
-  { id: 'postgres-master', name: 'postgres-master',   namespace: 'infra',   env: 'prod',    team: 'dba',       components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none' }, status: 'healthy', isReal: false },
-  { id: 'postgres-slave',  name: 'postgres-replica',  namespace: 'infra',   env: 'prod',    team: 'dba',       components: { pods: '2/2', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '2', ingress: 'none' }, status: 'healthy', isReal: false },
-  { id: 'redis-cache',     name: 'redis-cache',       namespace: 'infra',   env: 'prod',    team: 'dba',       components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'none',    secret: 'none',    endpoints: '1', ingress: 'none' }, status: 'healthy', isReal: false },
-  { id: 'prometheus',      name: 'prometheus',        namespace: 'monitor', env: 'prod',    team: 'sre',       components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '1', ingress: '/metrics' }, status: 'healthy', isReal: false },
-  { id: 'grafana',         name: 'grafana',           namespace: 'monitor', env: 'prod',    team: 'sre',       components: { pods: '1/1', deployment: 'healthy', service: 'LoadBalancer',configmap: 'present', secret: 'present', endpoints: '1', ingress: '/grafana' }, status: 'healthy', isReal: false },
-  { id: 'alertmanager',    name: 'alertmanager',      namespace: 'monitor', env: 'prod',    team: 'sre',       components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '1', ingress: 'none' }, status: 'healthy', isReal: false },
-  { id: 'fluentd',         name: 'fluentd',           namespace: 'logging', env: 'prod',    team: 'sre',       components: { pods: '6/6', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '6', ingress: 'none' }, status: 'healthy', isReal: false },
-  { id: 'elasticsearch',   name: 'elasticsearch',     namespace: 'logging', env: 'prod',    team: 'sre',       components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '3', ingress: '/logs' }, status: 'healthy', isReal: false },
-  { id: 'kibana',          name: 'kibana',            namespace: 'logging', env: 'prod',    team: 'sre',       components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '1', ingress: '/kibana' }, status: 'healthy', isReal: false },
-  { id: 'cert-manager',    name: 'cert-manager',      namespace: 'infra',   env: 'prod',    team: 'infra',     components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none' }, status: 'healthy', isReal: false },
-  { id: 'ingress-nginx',   name: 'ingress-nginx',     namespace: 'infra',   env: 'prod',    team: 'infra',     components: { pods: '2/2', deployment: 'healthy', service: 'LoadBalancer',configmap: 'present', secret: 'present', endpoints: '2', ingress: '*' }, status: 'healthy', isReal: false },
-  { id: 'vault',           name: 'vault',             namespace: 'security',env: 'prod',    team: 'security',  components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '3', ingress: 'none' }, status: 'healthy', isReal: false },
-  { id: 'istio-pilot',     name: 'istiod',            namespace: 'istio',   env: 'prod',    team: 'platform',  components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none' }, status: 'healthy', isReal: false },
+// ── status encoding: color is signal, never decoration ───────────────────────
+const DOT: Record<ResourceStatus, string> = {
+  healthy:  'bg-emerald-500',
+  broken:   'bg-red-500',
+  degraded: 'bg-amber-500',
+  pending:  'bg-amber-400',
+  unknown:  'bg-zinc-600',
+}
+const TEXT: Record<ResourceStatus, string> = {
+  healthy:  'text-emerald-400',
+  broken:   'text-red-400',
+  degraded: 'text-amber-400',
+  pending:  'text-amber-400',
+  unknown:  'text-zinc-500',
+}
+
+// ── live demo services: always pinned; K8s poll data merges in when agent runs ─
+const LIVE_DEMO_SERVICES: ServiceRow[] = [
+  {
+    id: 'demo-app', name: 'demo-app', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
+    status: 'healthy', isReal: true,
+    components: { pods: '2/2', deployment: 'healthy', service: 'LoadBalancer', configmap: 'present', secret: 'present', endpoints: '2', ingress: '/app' },
+  },
+  {
+    id: 'demo-agent', name: 'demo-agent', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
+    status: 'healthy', isReal: true,
+    components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP', configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none' },
+  },
+  {
+    id: 'redis', name: 'redis', namespace: 'devops-demo', env: 'demo', team: 'student-demo',
+    status: 'healthy', isReal: true,
+    components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP', configmap: 'none', secret: 'none', endpoints: '1', ingress: 'none' },
+  },
 ]
 
-type ComponentSummary = { pods: string; deployment: string; service: string; configmap: string; secret: string; endpoints: string; ingress: string }
-type ServiceRow = { id: string; name: string; namespace: string; env: string; team: string; components: ComponentSummary; status: ResourceStatus; isReal: boolean; k8sResources?: K8sResource[] }
+// ── mock services ─────────────────────────────────────────────────────────────
+const MOCK_SERVICES: ServiceRow[] = [
+  { id: 'api-gateway',     name: 'api-gateway',      namespace: 'prod',     env: 'prod', team: 'platform', status: 'healthy', isReal: false, components: { pods: '3/3', deployment: 'healthy', service: 'LoadBalancer', configmap: 'present', secret: 'present', endpoints: '3', ingress: '/api'       } },
+  { id: 'auth-service',    name: 'auth-service',     namespace: 'prod',     env: 'prod', team: 'security', status: 'healthy', isReal: false, components: { pods: '2/2', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '2', ingress: '/auth'      } },
+  { id: 'user-service',    name: 'user-service',     namespace: 'prod',     env: 'prod', team: 'backend',  status: 'healthy', isReal: false, components: { pods: '4/4', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '4', ingress: '/users'     } },
+  { id: 'payment-service', name: 'payment-service',  namespace: 'prod',     env: 'prod', team: 'finance',  status: 'healthy', isReal: false, components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '3', ingress: '/pay'       } },
+  { id: 'notification',    name: 'notification-svc', namespace: 'prod',     env: 'prod', team: 'platform', status: 'healthy', isReal: false, components: { pods: '2/2', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '2', ingress: 'none'       } },
+  { id: 'email-worker',    name: 'email-worker',     namespace: 'prod',     env: 'prod', team: 'platform', status: 'healthy', isReal: false, components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none'       } },
+  { id: 'order-service',   name: 'order-service',    namespace: 'prod',     env: 'prod', team: 'backend',  status: 'healthy', isReal: false, components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '3', ingress: '/orders'    } },
+  { id: 'inventory',       name: 'inventory-svc',    namespace: 'prod',     env: 'prod', team: 'backend',  status: 'healthy', isReal: false, components: { pods: '2/2', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '2', ingress: '/inventory' } },
+  { id: 'search-svc',      name: 'search-service',   namespace: 'prod',     env: 'prod', team: 'data',     status: 'healthy', isReal: false, components: { pods: '5/5', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '5', ingress: '/search'    } },
+  { id: 'analytics',       name: 'analytics-svc',    namespace: 'prod',     env: 'prod', team: 'data',     status: 'healthy', isReal: false, components: { pods: '2/2', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '2', ingress: '/analytics' } },
+  { id: 'cdn-proxy',       name: 'cdn-proxy',        namespace: 'infra',    env: 'prod', team: 'infra',    status: 'healthy', isReal: false, components: { pods: '4/4', deployment: 'healthy', service: 'NodePort',    configmap: 'present', secret: 'none',    endpoints: '4', ingress: '*.cdn'      } },
+  { id: 'kafka-broker',    name: 'kafka-broker',     namespace: 'infra',    env: 'prod', team: 'infra',    status: 'healthy', isReal: false, components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '3', ingress: 'none'       } },
+  { id: 'postgres-master', name: 'postgres-master',  namespace: 'infra',    env: 'prod', team: 'dba',      status: 'healthy', isReal: false, components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none'       } },
+  { id: 'postgres-replica',name: 'postgres-replica', namespace: 'infra',    env: 'prod', team: 'dba',      status: 'healthy', isReal: false, components: { pods: '2/2', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '2', ingress: 'none'       } },
+  { id: 'redis-cache',     name: 'redis-cache',      namespace: 'infra',    env: 'prod', team: 'dba',      status: 'healthy', isReal: false, components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'none',    secret: 'none',    endpoints: '1', ingress: 'none'       } },
+  { id: 'prometheus',      name: 'prometheus',       namespace: 'monitoring',env: 'prod', team: 'sre',     status: 'healthy', isReal: false, components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '1', ingress: '/metrics'   } },
+  { id: 'grafana',         name: 'grafana',          namespace: 'monitoring',env: 'prod', team: 'sre',     status: 'healthy', isReal: false, components: { pods: '1/1', deployment: 'healthy', service: 'LoadBalancer',configmap: 'present', secret: 'present', endpoints: '1', ingress: '/grafana'   } },
+  { id: 'alertmanager',    name: 'alertmanager',     namespace: 'monitoring',env: 'prod', team: 'sre',     status: 'healthy', isReal: false, components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '1', ingress: 'none'       } },
+  { id: 'fluentd',         name: 'fluentd',          namespace: 'logging',  env: 'prod', team: 'sre',      status: 'healthy', isReal: false, components: { pods: '6/6', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '6', ingress: 'none'       } },
+  { id: 'elasticsearch',   name: 'elasticsearch',    namespace: 'logging',  env: 'prod', team: 'sre',      status: 'healthy', isReal: false, components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '3', ingress: '/logs'      } },
+  { id: 'kibana',          name: 'kibana',           namespace: 'logging',  env: 'prod', team: 'sre',      status: 'healthy', isReal: false, components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'none',    endpoints: '1', ingress: '/kibana'    } },
+  { id: 'cert-manager',    name: 'cert-manager',     namespace: 'infra',    env: 'prod', team: 'infra',    status: 'healthy', isReal: false, components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none'       } },
+  { id: 'ingress-nginx',   name: 'ingress-nginx',    namespace: 'infra',    env: 'prod', team: 'infra',    status: 'healthy', isReal: false, components: { pods: '2/2', deployment: 'healthy', service: 'LoadBalancer',configmap: 'present', secret: 'present', endpoints: '2', ingress: '*'          } },
+  { id: 'vault',           name: 'vault',            namespace: 'security', env: 'prod', team: 'security', status: 'healthy', isReal: false, components: { pods: '3/3', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '3', ingress: 'none'       } },
+  { id: 'istiod',          name: 'istiod',           namespace: 'istio',    env: 'prod', team: 'platform', status: 'healthy', isReal: false, components: { pods: '1/1', deployment: 'healthy', service: 'ClusterIP',   configmap: 'present', secret: 'present', endpoints: '1', ingress: 'none'       } },
+]
 
-const STATUS_COLOR: Record<ResourceStatus, string> = {
-  healthy:  '#22c55e',
-  broken:   '#ef4444',
-  degraded: '#f59e0b',
-  pending:  '#f59e0b',
-  unknown:  '#6b7280',
-}
-const STATUS_DOT: Record<ResourceStatus, string> = {
-  healthy:  'bg-green-500',
-  broken:   'bg-red-500 animate-pulse',
-  degraded: 'bg-yellow-500',
-  pending:  'bg-yellow-500 animate-pulse',
-  unknown:  'bg-gray-500',
-}
-const STATUS_BADGE: Record<ResourceStatus, string> = {
-  healthy:  'text-green-400 bg-green-500/10',
-  broken:   'text-red-400 bg-red-500/10',
-  degraded: 'text-yellow-400 bg-yellow-500/10',
-  pending:  'text-yellow-400 bg-yellow-500/10',
-  unknown:  'text-gray-400 bg-gray-500/10',
-}
-
+// ── hooks ─────────────────────────────────────────────────────────────────────
 function useK8sResources() {
-  const [resources, setResources] = useState<K8sResource[]>([])
+  const [resources, setResources]     = useState<K8sResource[]>([])
   const [lastUpdated, setLastUpdated] = useState('')
-  const fetchRef = useRef<() => Promise<void>>()
+  const fetchRef                      = useRef<() => Promise<void>>()
 
   useEffect(() => {
     const poll = async () => {
@@ -81,7 +94,6 @@ function useK8sResources() {
     }
     fetchRef.current = poll
     poll()
-    // 2s interval so status changes are visible within seconds during the demo
     const t = setInterval(poll, 2000)
     return () => clearInterval(t)
   }, [])
@@ -99,110 +111,179 @@ function useAudienceStats() {
   return stats
 }
 
-function ComponentPill({ label, value, broken }: { label: string; value: string; broken?: boolean }) {
-  const isMissing = value === 'none' || value === 'missing'
-  const isPresent = value === 'present' || value.includes('/')
+// ── atoms ─────────────────────────────────────────────────────────────────────
+
+/** 6×6 status dot — static, no animation; broken is red, that's the signal */
+function Dot({ status }: { status: ResourceStatus }) {
+  return <span className={`inline-block w-1.5 h-1.5 rounded-full flex-shrink-0 ${DOT[status]}`} />
+}
+
+/** Compact inline badge: dot + label, used in detail header only */
+function StatusChip({ status }: { status: ResourceStatus }) {
+  const label: Record<ResourceStatus, string> = { healthy: 'Healthy', broken: 'Broken', degraded: 'Degraded', pending: 'Pending', unknown: 'Unknown' }
+  const bg: Record<ResourceStatus, string> = {
+    healthy: 'border-emerald-800/60 text-emerald-400',
+    broken:  'border-red-800/60 text-red-400',
+    degraded:'border-amber-800/60 text-amber-400',
+    pending: 'border-amber-800/60 text-amber-400',
+    unknown: 'border-zinc-700 text-zinc-500',
+  }
   return (
-    <div className={`flex flex-col items-center px-3 py-2 rounded-lg border text-xs font-mono ${
-      broken ? 'border-red-500/40 bg-red-500/10' :
-      isMissing ? 'border-white/5 bg-white/3 opacity-50' :
-      isPresent ? 'border-green-500/20 bg-green-500/5' :
-      'border-white/10 bg-white/5'
-    }`}>
-      <span className={`text-[10px] uppercase tracking-wider mb-0.5 ${broken ? 'text-red-400' : 'text-white/40'}`}>{label}</span>
-      <span className={broken ? 'text-red-300 font-bold' : isPresent ? 'text-green-400' : isMissing ? 'text-white/30' : 'text-white/70'}>{value}</span>
+    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-xs font-medium ${bg[status]}`}>
+      <Dot status={status} />
+      {label[status]}
+    </span>
+  )
+}
+
+/** Terminal log line — one visual style per event type */
+function TerminalLine({ ev }: { ev: AgentEvent }) {
+  if (ev.event === 'start')
+    return <p className="text-zinc-600 text-xs py-0.5 font-mono">{ev.message}</p>
+  if (ev.event === 'thinking')
+    return <p className="text-zinc-400 text-xs py-0.5 leading-relaxed whitespace-pre-wrap">{ev.text}</p>
+  if (ev.event === 'tool_call')
+    return (
+      <p className="text-cyan-400 text-xs py-0.5 font-mono">
+        <span className="text-zinc-700 select-none">› </span>
+        {ev.tool}
+        <span className="text-zinc-600">({JSON.stringify(ev.input ?? '').slice(0, 60)})</span>
+      </p>
+    )
+  if (ev.event === 'tool_result')
+    return <p className="text-zinc-600 text-xs py-0.5 font-mono pl-3 leading-relaxed">{String(ev.result ?? '').slice(0, 140)}</p>
+  if (ev.event === 'answer')
+    return <p className="text-emerald-400 text-xs py-1 font-mono">{ev.text}</p>
+  if (ev.event === 'error')
+    return <p className="text-red-400 text-xs py-0.5 font-mono">{ev.message}</p>
+  if (ev.event === 'pr_created')
+    return (
+      <div className="border-l border-purple-700 pl-2 my-1">
+        <p className="text-purple-400 text-xs font-mono">PR opened</p>
+        <a href={ev.pr_url} target="_blank" rel="noopener noreferrer" className="text-purple-500 underline text-xs font-mono break-all block">{ev.pr_url}</a>
+      </div>
+    )
+  return <p className="text-zinc-600 text-xs py-0.5 font-mono">{ev.text || ev.message}</p>
+}
+
+/** Component status table — 7 column grid, broken cells highlighted in text only */
+function ComponentTable({ components, broken }: { components: ComponentSummary; broken: boolean }) {
+  const cols: { key: keyof ComponentSummary; label: string }[] = [
+    { key: 'pods',       label: 'Pods'       },
+    { key: 'deployment', label: 'Deployment' },
+    { key: 'service',    label: 'Service'    },
+    { key: 'configmap',  label: 'ConfigMap'  },
+    { key: 'secret',     label: 'Secret'     },
+    { key: 'endpoints',  label: 'Endpoints'  },
+    { key: 'ingress',    label: 'Ingress'    },
+  ]
+  const isAbsent = (v: string) => v === 'none' || v === 'missing' || v === '—'
+  const isBad    = (k: keyof ComponentSummary, v: string) =>
+    broken && (k === 'pods' || k === 'deployment' || k === 'endpoints') && isAbsent(v)
+
+  return (
+    <div className="grid grid-cols-7 border border-zinc-800 rounded-md overflow-hidden">
+      {cols.map(({ key, label }) => {
+        const val = components[key]
+        const bad = isBad(key, val)
+        return (
+          <div key={key} className="px-3 py-2.5 border-r border-zinc-800 last:border-r-0">
+            <p className={`text-xs font-medium mb-1 ${bad ? 'text-red-500' : 'text-zinc-600'}`}>{label}</p>
+            <p className={`text-xs font-mono tabular-nums font-medium ${bad ? 'text-red-400' : !isAbsent(val) ? 'text-zinc-200' : 'text-zinc-700'}`}>
+              {val}
+            </p>
+          </div>
+        )
+      })}
     </div>
   )
 }
 
-function AgentLogLine({ event }: { event: AgentEvent }) {
-  if (event.event === 'thinking')    return <p className="text-yellow-300/80 text-xs py-0.5">💭 {event.text}</p>
-  if (event.event === 'tool_call')   return <p className="text-cyan-300 text-xs py-0.5 font-mono">⚙ {event.tool}({JSON.stringify(event.input ?? '').slice(0,80)})</p>
-  if (event.event === 'tool_result') return <p className="text-white/40 text-xs py-0.5 font-mono pl-3">↳ {String(event.result ?? '').slice(0,120)}</p>
-  if (event.event === 'answer')      return <p className="text-green-300 text-xs py-1 font-semibold">✅ {event.text}</p>
-  if (event.event === 'pr_created')  return (
-    <div className="bg-purple-500/20 border border-purple-500/40 rounded-lg p-2 my-1">
-      <p className="text-purple-300 font-bold text-xs">🔀 PR Created</p>
-      <a href={event.pr_url} target="_blank" rel="noopener noreferrer" className="text-purple-400 underline text-xs">{event.pr_url}</a>
+/** Approval card — shown after AI investigation completes */
+function ApprovalCard({ summary, onApprove, onReject }: { summary: string; onApprove: () => void; onReject: () => void }) {
+  return (
+    <div className="border-t border-zinc-800">
+      <div className="mx-3 mt-3 pl-3 border-l-2 border-red-600">
+        <p className="text-xs font-semibold text-red-500 mb-1">Incident detected</p>
+        <p className="text-zinc-400 text-xs leading-relaxed">{summary}</p>
+      </div>
+      <div className="p-3 flex gap-2">
+        <button onClick={onApprove} className="flex-1 py-2 rounded-md text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white transition-colors">
+          Apply fix
+        </button>
+        <button onClick={onReject} className="px-4 py-2 rounded-md text-xs font-medium text-zinc-400 border border-zinc-700 hover:border-zinc-600 hover:text-zinc-200 transition-colors">
+          Dismiss
+        </button>
+      </div>
     </div>
   )
-  if (event.event === 'error')       return <p className="text-red-400 text-xs py-0.5">✗ {event.message}</p>
-  return <p className="text-white/50 text-xs py-0.5">{event.text || event.message}</p>
 }
 
-/** Plain-language summary card shown to the audience after investigation */
-function IncidentSummaryCard({ summary, onApprove, onReject }: { summary: string; onApprove: () => void; onReject: () => void }) {
+/** Sidebar row — left border = selected, dot = status, pods right-aligned mono */
+function SidebarRow({ svc, selected, onClick }: { svc: ServiceRow; selected: boolean; onClick: () => void }) {
   return (
-    <div className="mx-3 mb-3 rounded-xl overflow-hidden border border-orange-500/30" style={{ background: 'linear-gradient(135deg,rgba(249,115,22,0.08),rgba(234,88,12,0.04))' }}>
-      {/* Header */}
-      <div className="flex items-center gap-2 px-3 py-2.5 border-b border-orange-500/20">
-        <span className="text-lg">🚨</span>
-        <div>
-          <p className="text-orange-300 text-xs font-bold tracking-wide">INCIDENT DETECTED</p>
-          <p className="text-orange-400/50 text-[10px]">AI investigation complete · awaiting approval</p>
-        </div>
-        <span className="ml-auto text-[9px] bg-orange-500/20 text-orange-300 px-2 py-0.5 rounded-full border border-orange-500/30 animate-pulse font-bold">LIVE</span>
-      </div>
-
-      {/* Plain-language summary */}
-      <div className="px-3 py-3">
-        <p className="text-white/80 text-xs leading-relaxed">{summary}</p>
-      </div>
-
-      {/* What is AI doing */}
-      <div className="px-3 pb-2.5 flex items-start gap-2">
-        <span className="text-[10px] text-white/30 leading-relaxed">
-          🤖 The AI agent analysed live Kubernetes data, found the root cause, and prepared a one-click fix.
-          A human must approve before anything changes.
+    <div
+      onClick={onClick}
+      className={`group flex items-center justify-between px-3 py-1.5 cursor-pointer transition-colors border-l-2 ${
+        selected
+          ? 'bg-zinc-800/70 border-blue-500'
+          : 'border-transparent hover:bg-zinc-900'
+      }`}
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <Dot status={svc.status} />
+        <span className={`text-sm truncate ${selected ? 'text-zinc-100' : 'text-zinc-400 group-hover:text-zinc-200'}`}>
+          {svc.name}
         </span>
+        {svc.isReal && (
+          <span className="text-xs font-medium text-blue-400 border border-blue-700/50 px-1 py-px rounded flex-shrink-0 leading-none">
+            live
+          </span>
+        )}
       </div>
-
-      {/* Approve / Reject */}
-      <div className="px-3 pb-3 flex gap-2">
-        <button onClick={onApprove}
-          className="flex-1 py-2 rounded-lg text-xs font-bold transition-all"
-          style={{ background: 'linear-gradient(135deg,#22c55e,#16a34a)', color: '#fff' }}>
-          ✅ Approve Fix
-        </button>
-        <button onClick={onReject}
-          className="flex-1 py-2 rounded-lg text-xs font-bold bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/30 transition-all">
-          ❌ Reject
-        </button>
-      </div>
+      <span className={`text-xs font-mono tabular-nums flex-shrink-0 ml-2 ${
+        svc.status === 'broken' ? 'text-red-500' : 'text-zinc-700'
+      }`}>
+        {svc.components.pods}
+      </span>
     </div>
   )
 }
 
+// ── main ──────────────────────────────────────────────────────────────────────
 export default function App() {
   const { resources, lastUpdated, refresh } = useK8sResources()
   const audience = useAudienceStats()
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [agentLog, setAgentLog] = useState<AgentEvent[]>([])
-  const [agentRunning, setAgentRunning] = useState(false)
-  const [phase, setPhase] = useState<'idle'|'investigating'|'awaiting_approval'|'fixing'|'pr_raised'|'done'>('idle')
-  const [pendingApproval, setPendingApproval] = useState<boolean>(false)
-  const [pendingPR, setPendingPR] = useState<{ url: string; message: string }|null>(null)
-  const [podBroken, setPodBroken] = useState(false)
-  const [autoBreakFired, setAutoBreakFired] = useState(false)
-  const [nsFilter, setNsFilter] = useState('all')
-  const [search, setSearch] = useState('')
+
+  const [selectedId,          setSelectedId]          = useState<string | null>('demo-app')
+  const [agentLog,             setAgentLog]             = useState<AgentEvent[]>([])
+  const [agentRunning,         setAgentRunning]         = useState(false)
+  const [phase,                setPhase]                = useState<'idle'|'investigating'|'awaiting_approval'|'fixing'|'done'>('idle')
+  const [pendingApproval,      setPendingApproval]      = useState(false)
+  const [podBroken,            setPodBroken]            = useState(false)
+  const [manualBroken,         setManualBroken]         = useState(false)
+  const [autoBreakFired,       setAutoBreakFired]       = useState(false)
+  const [nsFilter,             setNsFilter]             = useState('all')
+  const [search,               setSearch]               = useState('')
   const [investigationSummary, setInvestigationSummary] = useState<string | null>(null)
+  const [pendingPR,            setPendingPR]            = useState<{ url: string }|null>(null)
   const logEndRef = useRef<HTMLDivElement>(null)
 
-  const breakVotes = audience.reactions?.breakit || 0
+  const breakVotes   = audience.reactions?.breakit || 0
   const thresholdPct = Math.min(100, (breakVotes / BREAK_THRESHOLD) * 100)
 
   useEffect(() => { logEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [agentLog])
-
+  useEffect(() => { if (breakVotes >= BREAK_THRESHOLD && !autoBreakFired) { setAutoBreakFired(true); breakPod() } }, [breakVotes, autoBreakFired])
+  // podBroken = manually triggered OR K8s poll confirms broken — whichever is true
   useEffect(() => {
-    if (breakVotes >= BREAK_THRESHOLD && !autoBreakFired) { setAutoBreakFired(true); breakPod() }
-  }, [breakVotes, autoBreakFired])
+    const k8sBroken = resources.some(r => r.kind === 'Deployment' && r.status === 'broken')
+    setPodBroken(k8sBroken || manualBroken)
+  }, [resources, manualBroken])
 
-  // Build real service rows from K8s resources (recalculated on every poll)
+  // Derive live service rows from K8s poll
   const realServices: ServiceRow[] = (() => {
-    const deployments = resources.filter(r => r.kind === 'Deployment')
-    return deployments.map(dep => {
-      const svc = resources.find(r => r.kind === 'Service' && r.name === dep.name)
+    return resources.filter(r => r.kind === 'Deployment').map(dep => {
+      const svc = resources.find(r => r.kind === 'Service'   && r.name === dep.name)
       const ep  = resources.find(r => r.kind === 'Endpoints' && r.name === dep.name)
       const sec = resources.find(r => r.kind === 'Secret')
       const cm  = resources.find(r => r.kind === 'ConfigMap')
@@ -215,42 +296,38 @@ export default function App() {
         components: {
           pods:       dep.replicas || dep.detail,
           deployment: dep.status,
-          service:    svc ? svc.detail.split(' · ')[0] : 'none',
-          configmap:  cm ? 'present' : 'none',
-          secret:     sec ? 'present' : 'none',
-          endpoints:  ep ? ep.detail : 'none',
-          ingress:    ing ? ing.detail : 'none',
+          service:    svc ? svc.detail.split(' · ')[0] : '—',
+          configmap:  cm  ? 'present' : '—',
+          secret:     sec ? 'present' : '—',
+          endpoints:  ep  ? ep.detail : '—',
+          ingress:    ing ? ing.detail : '—',
         }
       }
     })
   })()
 
-  // Merge real + mock, real first
-  const allServices = [...realServices, ...MOCK_SERVICES]
+  // Live services: baseline always visible; K8s poll data wins when present
+  const liveServices = LIVE_DEMO_SERVICES.map(base => realServices.find(r => r.id === base.id) ?? base)
+  const extraReal    = realServices.filter(r => !LIVE_DEMO_SERVICES.some(b => b.id === r.id))
+  const allServices  = [...liveServices, ...extraReal, ...MOCK_SERVICES]
+
   const namespaces = ['all', ...Array.from(new Set(allServices.map(s => s.namespace)))]
-  const filtered = allServices.filter(s =>
+  const filtered   = allServices.filter(s =>
     (nsFilter === 'all' || s.namespace === nsFilter) &&
-    (search === '' || s.name.includes(search.toLowerCase()))
+    (search === '' || s.name.toLowerCase().includes(search.toLowerCase()))
   )
+  const selected   = selectedId ? allServices.find(s => s.id === selectedId) ?? null : null
 
-  // Always derive selected from live data so status updates without re-clicking
-  const selected = selectedId
-    ? (allServices.find(s => s.id === selectedId) ?? null)
-    : null
-
-  useEffect(() => {
-    const broken = resources.some(r => r.kind === 'Deployment' && r.status === 'broken')
-    setPodBroken(broken)
-  }, [resources])
+  const totalSvc   = allServices.length
+  const brokenSvc  = allServices.filter(s => s.status === 'broken').length
+  const healthySvc = allServices.filter(s => s.status === 'healthy').length
 
   const breakPod = useCallback(async () => {
     try {
       await fetch(`${AGENT_URL}/break-pod`, { method: 'POST' })
-      setPodBroken(true)
-      setAgentLog([{ event: 'error', message: '💥 demo-app deployment broken — ImagePullBackOff triggered' }])
-      // Immediate + follow-up refresh so the sidebar turns red within ~1s
-      setTimeout(refresh, 400)
-      setTimeout(refresh, 1200)
+      setManualBroken(true)   // immediate — prevents poll race condition
+      setAgentLog([{ event: 'error', message: 'demo-app deployment broken — ImagePullBackOff triggered' }])
+      setTimeout(refresh, 400); setTimeout(refresh, 1200)
     } catch {}
   }, [refresh])
 
@@ -263,23 +340,22 @@ export default function App() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ deployment_name: 'demo-app', gh_repo: GH_REPO }),
       })
-      const reader = res.body!.getReader(); const decoder = new TextDecoder(); let buffer = ''
+      const reader = res.body!.getReader(); const decoder = new TextDecoder(); let buf = ''
       while (true) {
         const { done, value } = await reader.read(); if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n'); buffer = lines.pop() || ''
+        buf += decoder.decode(value, { stream: true })
+        const lines = buf.split('\n'); buf = lines.pop() || ''
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue
           try {
-            const event: AgentEvent = JSON.parse(line.slice(6))
-            setAgentLog(prev => [...prev, event])
-            if (event.needs_approval) {
-              setPendingApproval(true)
-              setPhase('awaiting_approval')
-              if (event.plain_summary) setInvestigationSummary(event.plain_summary)
+            const ev: AgentEvent = JSON.parse(line.slice(6))
+            setAgentLog(prev => [...prev, ev])
+            if (ev.needs_approval) {
+              setPendingApproval(true); setPhase('awaiting_approval')
+              if (ev.plain_summary) setInvestigationSummary(ev.plain_summary)
             }
-            if (event.event === 'pr_created') { setPendingPR({ url: event.pr_url || '', message: event.message || '' }); setPhase('pr_raised') }
-            if (event.event === 'done') setPhase(p => p === 'awaiting_approval' ? p : 'done')
+            if (ev.event === 'pr_created') setPendingPR({ url: ev.pr_url || '' })
+            if (ev.event === 'done') setPhase(p => p === 'awaiting_approval' ? p : 'done')
           } catch {}
         }
       }
@@ -291,237 +367,274 @@ export default function App() {
     setPhase('fixing'); setPendingApproval(false); setInvestigationSummary(null)
     try {
       const res = await fetch(`${AGENT_URL}/approve-fix`, { method: 'POST' })
-      const reader = res.body!.getReader(); const decoder = new TextDecoder(); let buffer = ''
+      const reader = res.body!.getReader(); const decoder = new TextDecoder(); let buf = ''
       while (true) {
         const { done, value } = await reader.read(); if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n'); buffer = lines.pop() || ''
+        buf += decoder.decode(value, { stream: true })
+        const lines = buf.split('\n'); buf = lines.pop() || ''
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue
           try {
-            const event: AgentEvent = JSON.parse(line.slice(6))
-            if (event.event === 'answer' || event.event === 'error') {
-              setAgentLog(prev => [...prev, event])
-            }
+            const ev: AgentEvent = JSON.parse(line.slice(6))
+            if (ev.event === 'answer' || ev.event === 'error') setAgentLog(prev => [...prev, ev])
           } catch {}
         }
       }
-      setPodBroken(false); setAutoBreakFired(false)
-      // Rapid refresh so sidebar turns green quickly
-      setTimeout(refresh, 600)
-      setTimeout(refresh, 2000)
-      setTimeout(refresh, 4000)
+      setManualBroken(false); setAutoBreakFired(false)
+      setTimeout(refresh, 600); setTimeout(refresh, 2000); setTimeout(refresh, 4000)
     } catch {}
     setPhase('done')
   }, [refresh])
 
-  const totalSvc = allServices.length
-  const brokenSvc = allServices.filter(s => s.status === 'broken').length
-  const healthySvc = allServices.filter(s => s.status === 'healthy').length
+  const phaseChip: Record<string, string> = {
+    idle:              'text-zinc-700 border-zinc-800',
+    investigating:     'text-amber-500 border-amber-900',
+    awaiting_approval: 'text-orange-400 border-orange-900',
+    fixing:            'text-blue-400 border-blue-900',
+    done:              'text-emerald-400 border-emerald-900',
+  }
+  const phaseLabel: Record<string, string> = {
+    idle: 'Idle', investigating: 'Running', awaiting_approval: 'Needs approval',
+    fixing: 'Applying fix', done: 'Done',
+  }
 
   return (
-    <div className="min-h-screen bg-[#080d14] text-white font-sans flex flex-col" style={{ fontFamily: "'Inter', system-ui, sans-serif" }}>
+    <div
+      className="h-screen flex flex-col bg-zinc-950 text-zinc-100 overflow-hidden"
+      style={{ fontFamily: 'Inter, system-ui, -apple-system, sans-serif' }}
+    >
+      {/* ── top bar ─────────────────────────────────────────────────── */}
+      <header className="h-10 flex-shrink-0 flex items-center justify-between px-4 border-b border-zinc-800/80">
+        {/* left: cluster identity */}
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            {/* k8s wheel icon */}
+            <svg className="w-4 h-4 text-zinc-500 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/>
+            </svg>
+            <span className="text-sm font-medium text-zinc-200">devops-demo</span>
+            <span className="text-zinc-700 text-sm">/</span>
+            <span className="text-xs text-zinc-500">ap-south-1 · EKS</span>
+          </div>
 
-      {/* ── TOP NAV ── */}
-      <header className="border-b border-white/8 px-5 py-2.5 flex items-center justify-between flex-shrink-0" style={{ background: '#0d1420' }}>
-        <div className="flex items-center gap-5">
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg flex items-center justify-center text-sm" style={{ background: 'linear-gradient(135deg,#6366f1,#8b5cf6)' }}>☸</div>
-            <div>
-              <span className="font-black text-sm text-white">KubeOps</span>
-              <span className="text-white/30 text-xs"> · devops-demo</span>
-            </div>
+          <div className="w-px h-3.5 bg-zinc-800" />
+
+          {/* health summary */}
+          <div className="flex items-center gap-3 text-xs text-zinc-500 tabular-nums">
+            <span>{totalSvc} services</span>
+            <span className="flex items-center gap-1.5">
+              <Dot status="healthy" />
+              <span>{healthySvc}</span>
+            </span>
+            {brokenSvc > 0 && (
+              <span className="flex items-center gap-1.5 text-red-400 font-medium">
+                <Dot status="broken" />
+                <span>{brokenSvc} broken</span>
+              </span>
+            )}
           </div>
-          <span className="text-white/20 text-xs border border-white/10 px-2 py-0.5 rounded-full">Student Community Day · Rajkot 2026</span>
         </div>
-        <div className="flex items-center gap-4 text-xs">
-          <div className="flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />
-            <span className="text-green-400 font-mono">{healthySvc} healthy</span>
-          </div>
-          {brokenSvc > 0 && (
-            <div className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse inline-block" />
-              <span className="text-red-400 font-mono font-bold">{brokenSvc} broken</span>
-            </div>
+
+        {/* right: sync time + event name */}
+        <div className="flex items-center gap-3 text-xs text-zinc-600 tabular-nums">
+          {lastUpdated && <span>Synced {lastUpdated}</span>}
+          <div className="w-px h-3.5 bg-zinc-800" />
+          <span>Student Community Day · Rajkot 2026</span>
+          {audience.totalJoined > 0 && (
+            <span className="text-zinc-700">{audience.totalJoined} watching</span>
           )}
-          <span className="text-white/20">|</span>
-          <span className="text-white/40">Updated {lastUpdated || '—'}</span>
-          <div className="bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 px-3 py-1 rounded-full text-xs font-semibold">
-            👥 {audience.totalJoined} students joined
-          </div>
         </div>
       </header>
 
-      {/* ── VOTE BAR ── */}
-      <div className="border-b border-white/8 px-5 py-2 flex items-center gap-4 flex-shrink-0" style={{ background: '#0a111c' }}>
-        <span className="text-xs text-white/40 font-medium whitespace-nowrap">💥 Break threshold</span>
-        <div className="flex-1 h-2 rounded-full overflow-hidden" style={{ background: '#1a2235' }}>
-          <div className="h-full rounded-full transition-all duration-700"
-            style={{ width: `${thresholdPct}%`, background: thresholdPct >= 100 ? '#ef4444' : thresholdPct > 60 ? '#f59e0b' : '#6366f1' }} />
-        </div>
-        <span className={`text-xs font-mono font-bold ${breakVotes >= BREAK_THRESHOLD ? 'text-red-400' : 'text-white/50'}`}>
-          {breakVotes}/{BREAK_THRESHOLD}
-        </span>
-        {breakVotes >= BREAK_THRESHOLD && (
-          <span className="text-xs bg-red-500/20 text-red-300 px-2 py-0.5 rounded-full font-bold border border-red-500/30 animate-pulse">THRESHOLD HIT</span>
-        )}
-        <span className="text-white/20">|</span>
-        {[{ k: 'mindblown', e: '🚀' }, { k: 'waitwhat', e: '😮' }, { k: 'thinking', e: '🤔' }, { k: 'breakit', e: '💥' }].map(r => (
-          <div key={r.k} className="flex items-center gap-1">
-            <span className="text-sm">{r.e}</span>
-            <span className="text-xs font-mono text-white/60">{audience.reactions?.[r.k] || 0}</span>
+      {/* ── vote strip (only when votes are active) ──────────────────── */}
+      {breakVotes > 0 && (
+        <div className="h-8 flex-shrink-0 flex items-center gap-4 px-4 border-b border-zinc-800/80 bg-zinc-950">
+          <span className="text-xs text-zinc-600">Break votes</span>
+          <div className="w-28 h-1 rounded-full bg-zinc-800 overflow-hidden">
+            <div
+              className="h-full rounded-full transition-[width] duration-700"
+              style={{
+                width: `${thresholdPct}%`,
+                background: thresholdPct >= 100 ? '#ef4444' : thresholdPct > 60 ? '#f59e0b' : '#3b82f6',
+              }}
+            />
           </div>
-        ))}
-      </div>
+          <span className={`text-xs font-mono tabular-nums ${breakVotes >= BREAK_THRESHOLD ? 'text-red-400 font-medium' : 'text-zinc-500'}`}>
+            {breakVotes}/{BREAK_THRESHOLD}
+          </span>
+          {/* reactions: text counters only, no emoji in chrome */}
+          <div className="flex items-center gap-4 ml-1 text-xs text-zinc-600 tabular-nums">
+            {[{ k: 'mindblown', label: 'wow' }, { k: 'waitwhat', label: 'wait' }, { k: 'thinking', label: 'hmm' }, { k: 'breakit', label: 'break' }].map(r => (
+              <span key={r.k}>{r.label} <span className="font-mono">{audience.reactions?.[r.k] || 0}</span></span>
+            ))}
+          </div>
+        </div>
+      )}
 
+      {/* ── body: sidebar + main + ai panel ─────────────────────────── */}
       <div className="flex flex-1 overflow-hidden">
 
-        {/* ── LEFT: SERVICE LIST ── */}
-        <aside className="w-72 border-r border-white/8 flex flex-col flex-shrink-0" style={{ background: '#0a111c' }}>
-          {/* Search + filter */}
-          <div className="p-3 border-b border-white/8">
-            <input
-              className="w-full px-3 py-1.5 rounded-lg text-xs bg-white/5 border border-white/10 text-white placeholder-white/30 focus:outline-none focus:border-indigo-500/50 mb-2"
-              placeholder="Search services..."
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-            />
-            <div className="flex gap-1.5 flex-wrap">
-              {namespaces.map(ns => (
-                <button key={ns} onClick={() => setNsFilter(ns)}
-                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-all ${nsFilter === ns ? 'bg-indigo-500/30 border-indigo-500/60 text-indigo-300' : 'border-white/10 text-white/40 hover:border-white/20'}`}>
-                  {ns}
-                </button>
-              ))}
+        {/* ── sidebar ──────────────────────────────────────────────── */}
+        <aside className="w-60 flex-shrink-0 flex flex-col border-r border-zinc-800/80">
+          {/* search */}
+          <div className="p-2 border-b border-zinc-800/80">
+            <div className="relative">
+              <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+              </svg>
+              <input
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md bg-zinc-900 border border-zinc-800 text-zinc-200 placeholder-zinc-700 focus:outline-none focus:border-zinc-600 transition-colors"
+                placeholder="Filter services"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+              />
             </div>
           </div>
 
-          {/* Summary row */}
-          <div className="px-3 py-2 border-b border-white/8 flex items-center justify-between">
-            <span className="text-xs text-white/30 font-mono">{filtered.length} of {totalSvc} services</span>
-            <div className="flex gap-2">
-              <span className="text-xs text-green-400 font-mono">{healthySvc}↑</span>
-              {brokenSvc > 0 && <span className="text-xs text-red-400 font-mono animate-pulse">{brokenSvc}↓</span>}
-            </div>
+          {/* namespace filter */}
+          <div className="flex flex-wrap gap-1 p-2 border-b border-zinc-800/80">
+            {namespaces.map(ns => (
+              <button
+                key={ns}
+                onClick={() => setNsFilter(ns)}
+                className={`text-xs px-2 py-0.5 rounded transition-colors whitespace-nowrap ${
+                  nsFilter === ns ? 'bg-zinc-700 text-zinc-100' : 'text-zinc-600 hover:text-zinc-300'
+                }`}
+              >
+                {ns}
+              </button>
+            ))}
           </div>
 
-          {/* Service rows */}
-          <div className="flex-1 overflow-y-auto">
-            {/* Real services header */}
-            <div className="px-3 pt-3 pb-1">
-              <span className="text-[10px] text-indigo-400/70 uppercase tracking-widest font-bold">🎯 Live Demo Services</span>
-            </div>
-            {filtered.filter(s => s.isReal).map(svc => (
-              <ServiceListItem key={svc.id} svc={svc} selected={selectedId === svc.id} onClick={() => setSelectedId(svc.id)} />
-            ))}
+          {/* service list */}
+          <div className="flex-1 overflow-y-auto py-1">
+            {/* live section */}
+            {filtered.some(s => s.isReal) && (
+              <>
+                <p className="px-3 pt-3 pb-1 text-xs font-medium text-zinc-700">Live · devops-demo</p>
+                {filtered.filter(s => s.isReal).map(svc => (
+                  <SidebarRow key={svc.id} svc={svc} selected={selectedId === svc.id} onClick={() => setSelectedId(svc.id)} />
+                ))}
+              </>
+            )}
+            {/* production section */}
+            {filtered.some(s => !s.isReal) && (
+              <>
+                <p className="px-3 pt-4 pb-1 text-xs font-medium text-zinc-700">Production cluster</p>
+                {filtered.filter(s => !s.isReal).map(svc => (
+                  <SidebarRow key={svc.id} svc={svc} selected={selectedId === svc.id} onClick={() => setSelectedId(svc.id)} />
+                ))}
+              </>
+            )}
+          </div>
 
-            {/* Mock services header */}
-            <div className="px-3 pt-4 pb-1">
-              <span className="text-[10px] text-white/30 uppercase tracking-widest font-bold">📦 Production Cluster</span>
+          {/* footer counts */}
+          <div className="px-3 py-2 border-t border-zinc-800/80 flex items-center justify-between">
+            <span className="text-xs text-zinc-700 tabular-nums">{filtered.length} / {totalSvc}</span>
+            <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
+              <span className="text-emerald-700">{healthySvc} up</span>
+              {brokenSvc > 0 && <span className="text-red-600">{brokenSvc} down</span>}
             </div>
-            {filtered.filter(s => !s.isReal).map(svc => (
-              <ServiceListItem key={svc.id} svc={svc} selected={selectedId === svc.id} onClick={() => setSelectedId(svc.id)} />
-            ))}
           </div>
         </aside>
 
-        {/* ── CENTER: SERVICE DETAIL ── */}
+        {/* ── main content ─────────────────────────────────────────── */}
         <main className="flex-1 flex flex-col overflow-hidden">
           {selected ? (
-            <div className="flex-1 overflow-y-auto p-6">
-              {/* Header */}
-              <div className="flex items-start justify-between mb-6">
-                <div className="flex items-center gap-4">
-                  <div className={`w-3 h-3 rounded-full ${STATUS_DOT[selected.status]}`} />
-                  <div>
-                    <h1 className="text-2xl font-black tracking-tight">{selected.name}</h1>
-                    <div className="flex items-center gap-3 mt-1">
-                      <span className="text-xs font-mono text-white/40 bg-white/5 px-2 py-0.5 rounded">ns: {selected.namespace}</span>
-                      <span className="text-xs font-mono text-white/40 bg-white/5 px-2 py-0.5 rounded">team: {selected.team}</span>
-                      <span className="text-xs font-mono text-white/40 bg-white/5 px-2 py-0.5 rounded">env: {selected.env}</span>
-                      <span className={`text-xs px-2 py-0.5 rounded-full font-semibold capitalize ${STATUS_BADGE[selected.status]}`}>
-                        {selected.status}
-                      </span>
-                    </div>
+            <div className="flex-1 overflow-y-auto">
+              {/* service header */}
+              <div className="px-6 py-4 border-b border-zinc-800/80 flex items-start justify-between">
+                <div>
+                  <div className="flex items-center gap-3 mb-1.5">
+                    <Dot status={selected.status} />
+                    <h1 className="text-base font-semibold text-zinc-100 tracking-tight">{selected.name}</h1>
+                    <StatusChip status={selected.status} />
+                    {selected.isReal && (
+                      <span className="text-xs font-medium text-blue-400 border border-blue-700/50 px-1.5 py-px rounded leading-none">live</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-zinc-600 font-mono">
+                    <span>ns/{selected.namespace}</span>
+                    <span className="text-zinc-800">·</span>
+                    <span>team/{selected.team}</span>
+                    <span className="text-zinc-800">·</span>
+                    <span>env/{selected.env}</span>
                   </div>
                 </div>
                 {selected.isReal && (
-                  <div className="flex gap-2">
-                    <button onClick={breakPod} disabled={podBroken || agentRunning}
-                      className="px-4 py-2 rounded-lg text-xs font-bold border border-red-500/40 text-red-400 hover:bg-red-500/10 disabled:opacity-30 transition-all">
-                      💥 Break Pod
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={breakPod}
+                      disabled={podBroken || agentRunning}
+                      className="px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-700 text-zinc-400 hover:border-red-700 hover:text-red-400 disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Break pod
                     </button>
-                    <button onClick={startInvestigation} disabled={agentRunning || !podBroken}
-                      className="px-4 py-2 rounded-lg text-xs font-bold border border-indigo-500/40 text-indigo-400 hover:bg-indigo-500/10 disabled:opacity-30 transition-all">
-                      🤖 Investigate
+                    <button
+                      onClick={startInvestigation}
+                      disabled={agentRunning || !podBroken}
+                      className="px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Investigate
                     </button>
                   </div>
                 )}
               </div>
 
-              {/* Alert banner if broken */}
+              {/* incident alert bar */}
               {selected.status === 'broken' && (
-                <div className="mb-6 flex items-center gap-3 bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3">
-                  <span className="text-red-400 text-lg">🔴</span>
-                  <div>
-                    <p className="text-red-300 font-bold text-sm">Service Down — Pods failing to start</p>
-                    <p className="text-red-400/70 text-xs mt-0.5">Deployment is in ImagePullBackOff. Click <strong>Investigate</strong> to let AI find and fix the root cause.</p>
+                <div className="mx-6 mt-4 flex items-start gap-3 border border-red-900/40 bg-red-950/30 rounded-md px-4 py-3">
+                  <div className="w-px self-stretch bg-red-700 flex-shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-red-400">Service unavailable</p>
+                    <p className="text-xs text-zinc-500 mt-0.5">
+                      Pods are in <span className="font-mono text-zinc-400">ImagePullBackOff</span> — the deployment points to an image tag that does not exist.
+                      {!agentRunning && podBroken && ' Use AI investigation to find and apply a fix.'}
+                    </p>
                   </div>
                   {!agentRunning && (
-                    <button onClick={startInvestigation} disabled={agentRunning}
-                      className="ml-auto px-5 py-2 rounded-lg text-sm font-bold text-white transition-all"
-                      style={{ background: 'linear-gradient(135deg,#6366f1,#8b5cf6)' }}>
-                      🤖 Fix with AI
+                    <button onClick={startInvestigation} className="flex-shrink-0 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-500 text-white transition-colors">
+                      Investigate
                     </button>
                   )}
                 </div>
               )}
 
-              {/* K8s Component Grid */}
-              <div className="mb-6">
-                <h2 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-3">Kubernetes Components</h2>
-                <div className="grid grid-cols-7 gap-2">
-                  <ComponentPill label="Pods" value={selected.components.pods} broken={selected.status === 'broken'} />
-                  <ComponentPill label="Deployment" value={selected.components.deployment} broken={selected.status === 'broken'} />
-                  <ComponentPill label="Service" value={selected.components.service} />
-                  <ComponentPill label="ConfigMap" value={selected.components.configmap} />
-                  <ComponentPill label="Secret" value={selected.components.secret} />
-                  <ComponentPill label="Endpoints" value={selected.components.endpoints} broken={selected.status === 'broken'} />
-                  <ComponentPill label="Ingress" value={selected.components.ingress} />
-                </div>
+              {/* component status */}
+              <div className="px-6 mt-5">
+                <p className="text-xs font-medium text-zinc-600 mb-2">Components</p>
+                <ComponentTable components={selected.components} broken={selected.status === 'broken'} />
               </div>
 
-              {/* Real K8s resource table */}
+              {/* resource table (live) */}
               {selected.isReal && selected.k8sResources && selected.k8sResources.length > 0 && (
-                <div className="mb-6">
-                  <h2 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-3">Live Resource Details</h2>
-                  <div className="rounded-xl overflow-hidden border border-white/8">
-                    <table className="w-full text-xs">
+                <div className="px-6 mt-5 mb-6">
+                  <p className="text-xs font-medium text-zinc-600 mb-2">Resources</p>
+                  <div className="rounded-md border border-zinc-800 overflow-hidden">
+                    <table className="w-full">
                       <thead>
-                        <tr className="border-b border-white/8" style={{ background: '#0d1420' }}>
-                          <th className="text-left px-4 py-2.5 text-white/30 font-semibold uppercase tracking-wider">Kind</th>
-                          <th className="text-left px-4 py-2.5 text-white/30 font-semibold uppercase tracking-wider">Name</th>
-                          <th className="text-left px-4 py-2.5 text-white/30 font-semibold uppercase tracking-wider">Status</th>
-                          <th className="text-left px-4 py-2.5 text-white/30 font-semibold uppercase tracking-wider">Detail</th>
-                          <th className="text-left px-4 py-2.5 text-white/30 font-semibold uppercase tracking-wider">Age</th>
+                        <tr className="border-b border-zinc-800 bg-zinc-900/60">
+                          {['Kind', 'Name', 'Status', 'Detail', 'Age'].map(h => (
+                            <th key={h} className="text-left px-4 py-2 text-xs font-medium text-zinc-600">{h}</th>
+                          ))}
                         </tr>
                       </thead>
                       <tbody>
                         {selected.k8sResources.map((r, i) => (
-                          <tr key={i} className="border-b border-white/5 hover:bg-white/3 transition-colors">
+                          <tr key={i} className="border-b border-zinc-800/60 last:border-b-0 hover:bg-zinc-900/40 transition-colors">
                             <td className="px-4 py-2.5">
-                              <span className="text-[10px] font-mono text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded">{r.kind}</span>
+                              <span className="text-xs font-mono text-zinc-500 bg-zinc-800/60 px-1.5 py-0.5 rounded">{r.kind}</span>
                             </td>
-                            <td className="px-4 py-2.5 font-mono text-white/80">{r.name}</td>
+                            <td className="px-4 py-2.5 text-xs font-mono text-zinc-300">{r.name}</td>
                             <td className="px-4 py-2.5">
-                              <div className="flex items-center gap-1.5">
-                                <span className={`w-1.5 h-1.5 rounded-full inline-block ${STATUS_DOT[r.status as ResourceStatus]}`} />
-                                <span style={{ color: STATUS_COLOR[r.status as ResourceStatus] }} className="capitalize font-semibold">{r.status}</span>
-                              </div>
+                              <span className={`flex items-center gap-1.5 text-xs ${TEXT[r.status as ResourceStatus]}`}>
+                                <Dot status={r.status as ResourceStatus} />
+                                <span className="capitalize">{r.status}</span>
+                              </span>
                             </td>
-                            <td className="px-4 py-2.5 text-white/50 font-mono">{r.detail}</td>
-                            <td className="px-4 py-2.5 text-white/30">{r.age || '—'}</td>
+                            <td className="px-4 py-2.5 text-xs font-mono text-zinc-600">{r.detail}</td>
+                            <td className="px-4 py-2.5 text-xs font-mono text-zinc-700 tabular-nums">{r.age || '—'}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -530,29 +643,29 @@ export default function App() {
                 </div>
               )}
 
-              {/* Mock resource table for static services */}
+              {/* configuration table (mock) */}
               {!selected.isReal && (
-                <div className="mb-6">
-                  <h2 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-3">Resource Overview</h2>
-                  <div className="rounded-xl overflow-hidden border border-white/8">
-                    <table className="w-full text-xs">
+                <div className="px-6 mt-5 mb-6">
+                  <p className="text-xs font-medium text-zinc-600 mb-2">Configuration</p>
+                  <div className="rounded-md border border-zinc-800 overflow-hidden">
+                    <table className="w-full">
                       <thead>
-                        <tr className="border-b border-white/8" style={{ background: '#0d1420' }}>
-                          <th className="text-left px-4 py-2.5 text-white/30 font-semibold uppercase tracking-wider">Kind</th>
-                          <th className="text-left px-4 py-2.5 text-white/30 font-semibold uppercase tracking-wider">Value</th>
-                          <th className="text-left px-4 py-2.5 text-white/30 font-semibold uppercase tracking-wider">Status</th>
+                        <tr className="border-b border-zinc-800 bg-zinc-900/60">
+                          {['Component', 'Value', 'Status'].map(h => (
+                            <th key={h} className="text-left px-4 py-2 text-xs font-medium text-zinc-600">{h}</th>
+                          ))}
                         </tr>
                       </thead>
                       <tbody>
                         {Object.entries(selected.components).map(([k, v]) => (
-                          <tr key={k} className="border-b border-white/5 hover:bg-white/3 transition-colors">
-                            <td className="px-4 py-2.5">
-                              <span className="text-[10px] font-mono text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded capitalize">{k}</span>
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-white/70">{v}</td>
-                            <td className="px-4 py-2.5">
-                              {v === 'none' ? <span className="text-white/30 text-[10px]">Not configured</span> :
-                               <div className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" /><span className="text-green-400 text-[10px]">OK</span></div>}
+                          <tr key={k} className="border-b border-zinc-800/60 last:border-b-0 hover:bg-zinc-900/40 transition-colors">
+                            <td className="px-4 py-2.5 text-xs font-mono text-zinc-500 capitalize">{k}</td>
+                            <td className="px-4 py-2.5 text-xs font-mono text-zinc-300">{v}</td>
+                            <td className="px-4 py-2.5 text-xs">
+                              {v === 'none' || v === '—'
+                                ? <span className="text-zinc-700">Not configured</span>
+                                : <span className={`flex items-center gap-1.5 ${TEXT['healthy']}`}><Dot status="healthy" /> OK</span>
+                              }
                             </td>
                           </tr>
                         ))}
@@ -563,119 +676,92 @@ export default function App() {
               )}
             </div>
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-white/20">
-              <div className="text-6xl mb-4">☸️</div>
-              <p className="text-lg font-semibold text-white/30">Select a service</p>
-              <p className="text-sm mt-1 text-white/20">Click any service from the left panel to inspect its components</p>
+            <div className="flex-1 flex flex-col items-center justify-center gap-2">
+              <svg className="w-8 h-8 text-zinc-800" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/>
+              </svg>
+              <p className="text-xs text-zinc-700">Select a service</p>
             </div>
           )}
         </main>
 
-        {/* ── RIGHT: AI AGENT ── */}
-        <aside className="w-80 border-l border-white/8 flex flex-col flex-shrink-0" style={{ background: '#0a111c' }}>
-          {/* Header */}
-          <div className="border-b border-white/8 px-4 py-3 flex items-center justify-between">
+        {/* ── ai panel ─────────────────────────────────────────────── */}
+        <aside className="w-80 flex-shrink-0 flex flex-col border-l border-zinc-800/80">
+
+          {/* panel header */}
+          <div className="h-10 flex-shrink-0 flex items-center justify-between px-3 border-b border-zinc-800/80">
             <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded flex items-center justify-center text-xs" style={{ background: 'linear-gradient(135deg,#6366f1,#8b5cf6)' }}>🤖</div>
+              <svg className="w-4 h-4 text-zinc-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2z"/>
+              </svg>
               <div>
-                <p className="text-xs font-bold text-white">AI Agent</p>
-                <p className="text-[10px] text-white/30">Claude AI · claude-sonnet-4-6</p>
+                <p className="text-xs font-medium text-zinc-300 leading-none">AI agent</p>
+                <p className="text-xs text-zinc-700 font-mono leading-none mt-0.5">claude-sonnet-4-6</p>
               </div>
             </div>
-            <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono border ${
-              phase === 'idle'              ? 'bg-white/5 border-white/10 text-white/30' :
-              phase === 'investigating'     ? 'bg-yellow-500/10 border-yellow-500/30 text-yellow-400' :
-              phase === 'awaiting_approval' ? 'bg-orange-500/10 border-orange-500/30 text-orange-400 animate-pulse' :
-              phase === 'fixing'            ? 'bg-blue-500/10 border-blue-500/30 text-blue-400' :
-              phase === 'pr_raised'         ? 'bg-purple-500/10 border-purple-500/30 text-purple-400' :
-                                             'bg-green-500/10 border-green-500/30 text-green-400'
-            }`}>
-              {phase === 'idle' ? 'Idle' : phase === 'investigating' ? '⟳ Running' : phase === 'awaiting_approval' ? '⚠ Approval' : phase === 'fixing' ? '⟳ Fixing' : phase === 'pr_raised' ? '🔀 PR raised' : '✓ Done'}
+            <span className={`text-xs font-mono px-2 py-0.5 rounded border ${phaseChip[phase]}`}>
+              {phaseLabel[phase]}
             </span>
           </div>
 
-          {/* Log */}
-          <div className="flex-1 overflow-y-auto p-3 font-mono">
+          {/* terminal output — dark field, monospace, event-type colors */}
+          <div className="flex-1 overflow-y-auto p-3 font-mono bg-black/50">
             {agentLog.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-white/15 text-center">
-                <p className="text-3xl mb-2">🤖</p>
-                <p className="text-xs">Agent ready</p>
-                <p className="text-[10px] mt-1 text-white/10">Break a pod then click Investigate</p>
+              <div className="h-full flex flex-col items-center justify-center gap-1">
+                <p className="text-xs text-zinc-800 font-mono">ready</p>
+                <p className="text-xs text-zinc-900 font-mono">break a pod, then click Investigate</p>
               </div>
-            ) : agentLog.map((e, i) => <AgentLogLine key={i} event={e} />)}
+            ) : (
+              agentLog.map((e, i) => <TerminalLine key={i} ev={e} />)
+            )}
             <div ref={logEndRef} />
           </div>
 
-          {/* Plain-language incident summary + approval */}
+          {/* PR created */}
+          {pendingPR && (
+            <div className="border-t border-zinc-800 px-3 py-2.5">
+              <p className="text-xs text-purple-500 font-mono mb-1">PR opened — merge to deploy fix</p>
+              <a href={pendingPR.url} target="_blank" rel="noopener noreferrer" className="text-purple-600 underline text-xs font-mono break-all block">{pendingPR.url}</a>
+            </div>
+          )}
+
+          {/* approval card */}
           {pendingApproval && investigationSummary && (
-            <IncidentSummaryCard
+            <ApprovalCard
               summary={investigationSummary}
               onApprove={approveFix}
               onReject={() => { setPendingApproval(false); setInvestigationSummary(null); setPhase('idle') }}
             />
           )}
-
-          {/* Fallback approval (no summary) */}
           {pendingApproval && !investigationSummary && (
-            <div className="mx-3 mb-2 bg-orange-500/10 border border-orange-500/30 rounded-xl p-3">
-              <p className="text-orange-300 text-xs font-bold mb-2">⚠️ Approve AI Fix?</p>
+            <div className="border-t border-zinc-800 p-3">
+              <p className="text-xs text-zinc-500 mb-2">Investigation complete — approve the fix?</p>
               <div className="flex gap-2">
-                <button onClick={approveFix} className="flex-1 py-1.5 rounded-lg text-xs font-bold bg-green-500/20 text-green-400 hover:bg-green-500/30 transition-all">✅ Approve</button>
-                <button onClick={() => { setPendingApproval(false); setPhase('idle') }} className="flex-1 py-1.5 rounded-lg text-xs font-bold bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-all">❌ Reject</button>
+                <button onClick={approveFix} className="flex-1 py-1.5 rounded-md text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white transition-colors">Apply fix</button>
+                <button onClick={() => { setPendingApproval(false); setPhase('idle') }} className="px-3 py-1.5 rounded-md text-xs font-medium text-zinc-400 border border-zinc-700 hover:border-zinc-600 transition-colors">Dismiss</button>
               </div>
             </div>
           )}
 
-          {pendingPR && (
-            <div className="mx-3 mb-2 bg-purple-500/10 border border-purple-500/30 rounded-xl p-3">
-              <p className="text-purple-300 text-xs font-bold mb-1">🔀 PR Raised — Merge to deploy fix</p>
-              <a href={pendingPR.url} target="_blank" rel="noopener noreferrer" className="text-purple-400 underline text-[10px] block truncate">{pendingPR.url}</a>
-              <p className="text-white/40 text-[10px] mt-1">Merge → CI/CD deploys → pod recovers</p>
-            </div>
-          )}
-
-          {/* Action buttons */}
-          <div className="border-t border-white/8 p-3 flex flex-col gap-2">
-            <div className="flex gap-2">
-              <button onClick={breakPod} disabled={podBroken || agentRunning}
-                className="flex-1 py-2 rounded-lg text-xs font-bold border border-red-500/30 text-red-400 hover:bg-red-500/10 disabled:opacity-30 transition-all">
-                💥 Break
-              </button>
-              <button onClick={startInvestigation} disabled={agentRunning || !podBroken}
-                className="flex-1 py-2 rounded-lg text-xs font-bold border border-indigo-500/30 text-indigo-400 hover:bg-indigo-500/10 disabled:opacity-30 transition-all">
-                🤖 Investigate
-              </button>
-            </div>
-            <button onClick={() => fetch(`${APP_URL}/api/admin/end-session`, { method: 'POST' }).catch(() => {})}
-              className="w-full py-2 rounded-lg text-xs font-bold border border-white/10 text-white/40 hover:bg-white/5 transition-all">
-              🔚 End Session
+          {/* action row */}
+          <div className="border-t border-zinc-800/80 p-3 flex gap-2">
+            <button
+              onClick={breakPod}
+              disabled={podBroken || agentRunning}
+              className="flex-1 py-1.5 rounded-md text-xs font-medium border border-zinc-700 text-zinc-500 hover:border-red-800 hover:text-red-400 disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
+            >
+              Break pod
+            </button>
+            <button
+              onClick={startInvestigation}
+              disabled={agentRunning || !podBroken}
+              className="flex-1 py-1.5 rounded-md text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
+            >
+              {agentRunning ? 'Running…' : 'Investigate'}
             </button>
           </div>
         </aside>
-      </div>
-    </div>
-  )
-}
-
-function ServiceListItem({ svc, selected, onClick }: { svc: ServiceRow; selected: boolean; onClick: () => void }) {
-  return (
-    <div onClick={onClick} className={`px-3 py-2.5 cursor-pointer transition-all border-l-2 ${
-      selected ? 'border-indigo-500 bg-indigo-500/10' : 'border-transparent hover:bg-white/3'
-    }`}>
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${STATUS_DOT[svc.status]}`} />
-          <span className={`text-xs font-medium truncate ${selected ? 'text-white' : 'text-white/70'}`}>{svc.name}</span>
-          {svc.isReal && <span className="text-[9px] bg-indigo-500/20 text-indigo-400 px-1.5 py-0.5 rounded font-bold flex-shrink-0">LIVE</span>}
-        </div>
-        <div className="flex items-center gap-1 ml-2 flex-shrink-0">
-          <span className="text-[9px] text-white/20 font-mono">{svc.components.pods}</span>
-        </div>
-      </div>
-      <div className="flex items-center gap-1.5 mt-1 ml-3.5">
-        <span className="text-[9px] text-white/20 font-mono">{svc.namespace}</span>
-        <span className="text-[9px] text-white/10">·</span>
-        <span className="text-[9px] text-white/20">{svc.team}</span>
       </div>
     </div>
   )
