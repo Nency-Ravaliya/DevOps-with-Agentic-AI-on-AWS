@@ -10,6 +10,12 @@ DevOps-with-Agentic-AI-on-AWS/
 ├── README.md          # Project overview
 └── (more dirs TBD)    # Infrastructure, pipelines, agents, etc.
 ```
+# main rule
+
+- always summerise what aprroach you took and what was the reasone behind that after each prompt execution 
+- always explian in breif about the changes you are going to make in the existing files.
+- if you are not sure about anyhting then ask me and dont make any assumptions.
+
 
 ## Common Commands
 ```bash

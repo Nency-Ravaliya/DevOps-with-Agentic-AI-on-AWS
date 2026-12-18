@@ -15,11 +15,14 @@ metadata:
   namespace: devops-demo
 rules:
   - apiGroups: [""]
-    resources: ["pods", "pods/log", "events", "services"]
-    verbs: ["get", "list", "watch"]
+    resources: ["pods", "pods/log", "events", "services", "configmaps", "secrets", "endpoints"]
+    verbs: ["get", "list", "watch", "delete"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets"]
     verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -62,7 +65,13 @@ spec:
             - name: K8S_NAMESPACE
               value: "devops-demo"
             - name: BEDROCK_MODEL_ID
-              value: "global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+              value: "claude-sonnet-4-5-20250929"
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: anthropic-secret
+                  key: ANTHROPIC_API_KEY
+                  optional: true
           resources:
             requests:
               cpu: "100m"
