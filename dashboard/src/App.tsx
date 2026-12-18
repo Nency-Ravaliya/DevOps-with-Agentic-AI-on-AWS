@@ -314,6 +314,17 @@ export default function App() {
     return k8sBroken || (serviceStates[id]?.manualBroken ?? false)
   }, [resources, serviceStates])
 
+  // Real-time heal: when K8s reports a deployment healthy, clear manualBroken immediately
+  useEffect(() => {
+    resources.forEach(r => {
+      if (r.kind !== 'Deployment' || r.status !== 'healthy') return
+      setServiceStates(prev => {
+        if (!prev[r.name]?.manualBroken) return prev
+        return { ...prev, [r.name]: { ...(prev[r.name] ?? emptySvcState()), manualBroken: false } }
+      })
+    })
+  }, [resources])
+
   // Auto-break nginx-frontend when vote threshold reached
   useEffect(() => {
     if (breakVotes >= BREAK_THRESHOLD && !autoBreakFired) {
@@ -490,11 +501,14 @@ export default function App() {
           try {
             const ev: AgentEvent = JSON.parse(line.slice(6))
             if (ev.event === 'answer' || ev.event === 'error') appendLog(svcId, ev)
+            if (ev.event === 'pr_created') {
+              appendLog(svcId, ev)
+              updateSvc(svcId, { pendingPR: { url: ev.pr_url || '' } })
+            }
           } catch {}
         }
       }
       updateSvc(svcId, { manualBroken: false })
-      if (svcId === 'nginx-frontend') setAutoBreakFired(false)
       setTimeout(refresh, 600); setTimeout(refresh, 2000); setTimeout(refresh, 4000)
     } catch {}
     updateSvc(svcId, { phase: 'done' })

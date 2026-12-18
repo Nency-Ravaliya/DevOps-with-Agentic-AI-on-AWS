@@ -138,8 +138,6 @@ def pod_status(deployment_name: str):
 @app.post("/investigate")
 async def investigate(req: InvestigateRequest):
     """Stream the investigation as SSE. Dashboard renders each event live."""
-    global _approved_fix
-    _approved_fix = None  # Reset on new investigation
 
     async def event_stream():
         async for chunk in run_investigation(req.deployment_name, gh_repo=req.gh_repo):
