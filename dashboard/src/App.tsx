@@ -306,10 +306,21 @@ export default function App() {
     })
   })()
 
-  // Live services: baseline always visible; K8s poll data wins when present
-  const liveServices = LIVE_DEMO_SERVICES.map(base => realServices.find(r => r.id === base.id) ?? base)
-  const extraReal    = realServices.filter(r => !LIVE_DEMO_SERVICES.some(b => b.id === r.id))
-  const allServices  = [...liveServices, ...extraReal, ...MOCK_SERVICES]
+  // Live services: baseline always visible; K8s poll wins when present
+  // manualBroken overrides demo-app status immediately — before K8s propagates the change
+  const liveServices = LIVE_DEMO_SERVICES.map(base => {
+    const live = realServices.find(r => r.id === base.id) ?? base
+    if (manualBroken && live.id === 'demo-app') {
+      return {
+        ...live,
+        status: 'broken' as ResourceStatus,
+        components: { ...live.components, pods: '0/2', deployment: 'broken' },
+      }
+    }
+    return live
+  })
+  const extraReal   = realServices.filter(r => !LIVE_DEMO_SERVICES.some(b => b.id === r.id))
+  const allServices = [...liveServices, ...extraReal, ...MOCK_SERVICES]
 
   const namespaces = ['all', ...Array.from(new Set(allServices.map(s => s.namespace)))]
   const filtered   = allServices.filter(s =>
@@ -325,10 +336,12 @@ export default function App() {
   const breakPod = useCallback(async () => {
     try {
       await fetch(`${AGENT_URL}/break-pod`, { method: 'POST' })
-      setManualBroken(true)   // immediate — prevents poll race condition
-      setAgentLog([{ event: 'error', message: 'demo-app deployment broken — ImagePullBackOff triggered' }])
+      setManualBroken(true)
+      setAgentLog([{ event: 'error', message: 'demo-app broken — ImagePullBackOff triggered' }])
       setTimeout(refresh, 400); setTimeout(refresh, 1200)
-    } catch {}
+    } catch {
+      setAgentLog([{ event: 'error', message: `Agent unreachable at ${AGENT_URL} — is kubectl port-forward running?` }])
+    }
   }, [refresh])
 
   const startInvestigation = useCallback(async () => {
