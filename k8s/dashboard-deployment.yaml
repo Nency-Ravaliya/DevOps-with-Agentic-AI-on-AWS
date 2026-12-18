@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-dashboard
+  namespace: devops-demo
+  labels:
+    app: demo-dashboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: demo-dashboard
+  template:
+    metadata:
+      labels:
+        app: demo-dashboard
+    spec:
+      containers:
+        - name: demo-dashboard
+          image: ${DASHBOARD_IMAGE}
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+          readinessProbe:
+            httpGet:
+              path: /index.html
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /index.html
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-dashboard
+  namespace: devops-demo
+spec:
+  type: LoadBalancer
+  selector:
+    app: demo-dashboard
+  ports:
+    - port: 80
+      targetPort: 80

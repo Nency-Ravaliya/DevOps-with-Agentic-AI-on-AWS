@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 
-const AGENT_URL       = import.meta.env.VITE_AGENT_URL || 'http://localhost:8000'
-const APP_URL         = import.meta.env.VITE_APP_URL   || 'http://localhost:3000'
+// In EKS: nginx proxies /agent/* → demo-agent:8000 and /api/* → demo-app:3000
+// In local dev: set VITE_AGENT_URL=http://localhost:8000 VITE_APP_URL=http://localhost:3000
+const AGENT_URL       = import.meta.env.VITE_AGENT_URL ?? '/agent'
+const APP_URL         = import.meta.env.VITE_APP_URL   ?? ''
 const GH_REPO         = import.meta.env.VITE_GH_REPO  || 'Nency-Ravaliya/DevOps-with-Agentic-AI-on-AWS'
 const BREAK_THRESHOLD = 15
 

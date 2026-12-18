@@ -21,9 +21,10 @@ jobs:
     name: 🐳 Build & Push to ECR
     runs-on: ubuntu-latest
     outputs:
-      app-image:   ${{ steps.meta.outputs.app-image }}
-      agent-image: ${{ steps.meta.outputs.agent-image }}
-      short-sha:   ${{ steps.meta.outputs.short-sha }}
+      app-image:       ${{ steps.meta.outputs.app-image }}
+      agent-image:     ${{ steps.meta.outputs.agent-image }}
+      dashboard-image: ${{ steps.meta.outputs.dashboard-image }}
+      short-sha:       ${{ steps.meta.outputs.short-sha }}
 
     steps:
       - name: 📥 Checkout code
@@ -43,9 +44,10 @@ jobs:
         id: meta
         run: |
           SHORT_SHA="${GITHUB_SHA::7}"
-          echo "short-sha=$SHORT_SHA"                                                 >> $GITHUB_OUTPUT
-          echo "app-image=$ECR_REGISTRY/devops-demo-app:$SHORT_SHA"                  >> $GITHUB_OUTPUT
-          echo "agent-image=$ECR_REGISTRY/devops-demo-agent:$SHORT_SHA"              >> $GITHUB_OUTPUT
+          echo "short-sha=$SHORT_SHA"                                                       >> $GITHUB_OUTPUT
+          echo "app-image=$ECR_REGISTRY/devops-demo-app:$SHORT_SHA"                        >> $GITHUB_OUTPUT
+          echo "agent-image=$ECR_REGISTRY/devops-demo-agent:$SHORT_SHA"                    >> $GITHUB_OUTPUT
+          echo "dashboard-image=$ECR_REGISTRY/devops-demo-dashboard:$SHORT_SHA"            >> $GITHUB_OUTPUT
 
       - name: 🏗️ Build & push app image
         uses: docker/build-push-action@v5
@@ -66,6 +68,17 @@ jobs:
           tags: |
             ${{ steps.meta.outputs.agent-image }}
             ${{ env.ECR_REGISTRY }}/devops-demo-agent:latest
+          cache-from: type=gha
+          cache-to:   type=gha,mode=max
+
+      - name: 📊 Build & push dashboard image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./dashboard
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.dashboard-image }}
+            ${{ env.ECR_REGISTRY }}/devops-demo-dashboard:latest
           cache-from: type=gha
           cache-to:   type=gha,mode=max
 
@@ -94,17 +107,20 @@ jobs:
           # Substitute image tags into manifests
           export APP_IMAGE="${{ needs.build-and-push.outputs.app-image }}"
           export AGENT_IMAGE="${{ needs.build-and-push.outputs.agent-image }}"
+          export DASHBOARD_IMAGE="${{ needs.build-and-push.outputs.dashboard-image }}"
           export ECR_REGISTRY="${{ env.ECR_REGISTRY }}"
 
-          envsubst < k8s/namespace.yaml      | kubectl apply -f -
-          envsubst < k8s/redis.yaml          | kubectl apply -f -
-          envsubst < k8s/app-deployment.yaml | kubectl apply -f -
-          envsubst < k8s/agent-deployment.yaml | kubectl apply -f -
+          envsubst < k8s/namespace.yaml           | kubectl apply -f -
+          envsubst < k8s/redis.yaml               | kubectl apply -f -
+          envsubst < k8s/app-deployment.yaml      | kubectl apply -f -
+          envsubst < k8s/agent-deployment.yaml    | kubectl apply -f -
+          envsubst < k8s/dashboard-deployment.yaml | kubectl apply -f -
 
       - name: ⏳ Wait for rollout
         run: |
-          kubectl rollout status deployment/demo-app   -n $NAMESPACE --timeout=120s
-          kubectl rollout status deployment/demo-agent -n $NAMESPACE --timeout=120s
+          kubectl rollout status deployment/demo-app       -n $NAMESPACE --timeout=120s
+          kubectl rollout status deployment/demo-agent     -n $NAMESPACE --timeout=120s
+          kubectl rollout status deployment/demo-dashboard -n $NAMESPACE --timeout=120s
 
       - name: ✅ Deployment summary
         run: |
